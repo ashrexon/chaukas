@@ -1,6 +1,6 @@
 # Chaukas (चौकस)
 
-An offline, bilingual security self-check for small Indian offices.
+A bilingual security self-check and permission-gated Linux audit hub for small Indian offices.
 
 > **Warning: local training and self-check use only.** This is not an official CERT-In audit, approval, or certificate.
 
@@ -14,13 +14,14 @@ The browser questionnaire asks about the office's practices. It does not inspect
 
 Each question has five answers: **Yes**, **Partly**, **No**, **Don't know**, and **Not applicable**. “Don't know” is a gap. A result uses your answers only and shows up to three items to work on first in plain words. Dates and PNG/JPEG screenshots are optional evidence on selected questions. Chaukas reads only an image you pick; it does not check the image independently. Hide private details before attaching it.
 
-Answers and selected images are encrypted on this computer using the passphrase you choose. The passphrase is not saved. The browser can download a password-encrypted PDF after the checkup. There is no account, cloud service, tracking, or app-initiated outbound connection.
+Answers and selected images are encrypted on this computer using the passphrase you choose. The passphrase is not saved. The browser can download a password-encrypted PDF after the checkup. There is no account, cloud service, or tracking. The questionnaire makes no outbound network request.
 
 ## Requirements
 
 - Go 1.26 or newer to run from source.
 - Linux or Windows and a web browser. On Linux, `xdg-open` is needed for automatic browser opening.
 - Internet access may be needed the first time Go downloads the pinned modules. The running questionnaire uses only its local page.
+- Docker Engine and Python 3 are needed only for the optional Linux container integration test.
 
 ## Quick start
 
@@ -48,9 +49,46 @@ The checked-in screenshots were captured from the running local app with fake �
 - हिन्दी: [शुरुआत](screenshots/hi/home.png), [त्वरित नतीजा](screenshots/hi/quick-result.png), [पूरा नतीजा](screenshots/hi/full-result.png), [सवालों की स्क्रीन](screenshots/hi/)
 - [Screenshot index](screenshots/README.md)
 
+## Milestone 2: local audit hub and Linux agent
+
+The hub has a separate browser UI at `127.0.0.1`. It opens a TLS listener on one exact interface address only after the auditor records the owner, scope, written permission reference, and confirmation. The hub does not add firewall rules and does not block outbound network access. It performs no network discovery.
+
+To open the hub:
+
+```sh
+go run ./cmd/chaukas hub
+```
+
+Create the encrypted audit passphrase in the terminal. In the browser, enter the approved office scope and select the hub interface. Only then does the temporary listener start. Create a one-use invite and give it to the approved PC over a trusted channel. Compare the fingerprint shown by the hub with the one printed by the agent.
+
+Build the standalone agent on Linux:
+
+```sh
+mkdir -p dist
+go build -trimpath -o dist/chaukas-agent ./cmd/chaukas-agent
+```
+
+Copy that file to the approved Linux PC using a trusted method and run it once from a terminal. It installs nothing, opens no port, writes no state/result file, and exits after one result or ten minutes. It first displays the fixed read plan, verifies the hub certificate pin, asks for local consent, then reads and sends bounded system metadata. It does not receive executable code from the hub. Root is not required; if run as root, the executable and its directory must be protected and root-owned or the agent refuses.
+
+The fixed result has 13 checks: OS/release label, local update metadata, support status, automatic update settings, administrator and likely human-account counts, unused-account status, SSH settings, local socket counts, disk-encryption status, firewall, screen lock, configured Samba/NFS shares, and five named risky services. The agent does not send account names. Unsupported checks use `could_not_check`; that is not a pass. In particular, the current Linux catalog cannot reliably confirm support expiry, effective firewall rules, disk encryption, desktop screen lock, or last-use times for accounts. The hub holds each result pending until the owner/auditor confirms the exact PC name.
+
+Results are encrypted at rest. The hub can download an encrypted PDF using the audit passphrase. Browser templates escape hostile PC names and details; PDF values are emitted as bounded plain text; request handlers do not log result bodies or raw hostnames. The owner can delete an individual PC result or the full audit. Default retention is 30 days while the hub is open, with another expiry check on the next launch. If the hub is closed at the deadline, the encrypted file remains until the next launch. Choosing “Keep until owner deletes” disables expiry. “Delete now” removes Chaukas’ encrypted audit file; it is not a secure overwrite and does not remove filesystem snapshots or backups. Exported PDFs are separate downloads and must be deleted separately. Close the hub with Ctrl+C to close its listeners.
+
+The agent makes outbound connections only to the numeric endpoint in its invite. The application does not install an outbound firewall rule, so the host network's existing outbound access remains in place. End the audit in the browser to close the selected-interface listener immediately.
+
+## Milestone 2 verification
+
+```sh
+go test -race ./...
+go vet ./...
+scripts/test-linux-containers.sh
+```
+
+The container script uses official Ubuntu, Debian, and Fedora images on a temporary internal Docker network, publishes no ports, and removes only its own containers/network. Containers share the host kernel, so they cannot prove real hardware behavior, firmware/secure boot, physical disk encryption, desktop lock behavior, client-site firewall behavior, or NIC isolation on bare metal. They also do not test a Windows agent or network discovery; neither exists in this milestone.
+
 ## Reset and cleanup
 
-“Save and continue later” encrypts the answers before returning to the start page. To discard a saved checkup, close Chaukas, then delete only the encrypted path printed by the terminal. For the default location, it is `browser-checkup.enc` inside the `Chaukas` folder under your operating system's user configuration directory. The encrypted PDF is downloaded by your browser; delete that download separately if you want to remove it. Chaukas does not use Docker, create a service, or change network settings.
+“Save and continue later” encrypts the answers before returning to the start page. To discard a saved checkup, close Chaukas, then delete only the encrypted path printed by the terminal. For the default location, it is `browser-checkup.enc` inside the `Chaukas` folder under your operating system's user configuration directory. The encrypted PDF is downloaded by your browser; delete that download separately if you want to remove it. The app does not install a service or change firewall/network settings. The container test script uses Docker only when you run that test command.
 
 ## Development and screenshot capture
 
@@ -76,7 +114,7 @@ This uses only fake answers and temporary encrypted data. Playwright is not a ru
 - [CERT-In control baseline (official PDF)](https://www.cert-in.org.in/PDF/Elemental_Cyber_Defense_Controls_for_MSME.pdf)
 - [Delhi IT Department copy](https://it.delhi.gov.in/sites/default/files/IT/generic_multiple_files/elemental_cyber_defense.pdf)
 - The complete 45-item mapping and milestone gates are in [`PLAN.md`](PLAN.md).
-- The browser threat model and later-stage boundaries are in [`THREAT-MODEL.md`](THREAT-MODEL.md).
+- The browser and audit threat model is in [`THREAT-MODEL.md`](THREAT-MODEL.md).
 - Direct and development dependencies and their reasons/licences are recorded in [`DEPENDENCIES.md`](DEPENDENCIES.md).
 
-Hub authorization, agents, and network discovery are not in Milestone 1. No work on those features begins until `PLAN.md` and `THREAT-MODEL.md` are approved.
+The current milestone includes the permission-gated hub and Linux one-run agent. Windows agent, network discovery, comparison reports, installers, and publishing remain gated as described in [`PLAN.md`](PLAN.md).

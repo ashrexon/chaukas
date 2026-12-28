@@ -17,3 +17,13 @@ Run `go run ./cmd/chaukas web`. A browser opens a private local page at `127.0.0
 The quick result shows three things to work on first when answers reveal gaps. It also lists all 30 recommendations that the quick checkup did not ask about. Those items are not checked or passed.
 
 The checkup file and report can contain private business information. Keep the passphrase safe, share the encrypted PDF carefully, and delete encrypted files when they are no longer needed.
+
+## Checking approved Linux PCs
+
+The audit hub is a second local screen for an auditor. Run `go run ./cmd/chaukas hub`. It asks for a passphrase for the encrypted audit file, then opens a page on `127.0.0.1`. Enter the exact written permission and scope before starting. The hub then opens a separate, temporary TLS port on the one network address you chose. It never scans the office network.
+
+Build `dist/chaukas-agent` on Linux and carry it to the approved PC. The agent is a plain one-run program: no install, no service, and no open port. It shows what it will read, checks the hub's certificate fingerprint from the invite before sending the invite secret, asks the local person to agree, sends one result, and stops. A one-use invite expires in 10 minutes. Do not accept an invite if its fingerprint differs from the hub screen.
+
+The check covers a short list of system facts. It never reads documents or browser history and it does not send account names. Some facts cannot be checked on every Linux setup. “Could not check” means unknown, never good. The owner must confirm the reported PC name in the hub before the result counts.
+
+The hub keeps the result encrypted and can make a password-protected PDF. Confirmed and pending PC results can be deleted from their rows, or the owner can delete the whole audit. It deletes expired data while it is open and checks expiry again at the next launch. If the hub is closed on the deletion date, the encrypted file stays until Chaukas starts again. The owner can choose to keep it or use “Delete now.” Deleting a file does not securely overwrite backups or storage snapshots, and an exported PDF is a separate file.

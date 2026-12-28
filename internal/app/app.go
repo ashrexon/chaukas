@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/ashrexon/chaukas/internal/evidence"
+	"github.com/ashrexon/chaukas/internal/hubui"
 	"github.com/ashrexon/chaukas/internal/model"
 	"github.com/ashrexon/chaukas/internal/questionnaire"
 	"github.com/ashrexon/chaukas/internal/report"
@@ -44,6 +45,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, passwordPromp
 		return exportReport(args[1:], stdout, passwordPrompt)
 	case "web":
 		return runWeb(args[1:], stdout, stderr)
+	case "hub":
+		if passwordPrompt == nil {
+			return errors.New("hidden passphrase prompt is unavailable")
+		}
+		return runHub(args[1:], stdout, stderr, passwordPrompt)
 	default:
 		writeUsage(stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -56,8 +62,58 @@ func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  chaukas run [--lang en|hi] [--data PATH] [--pdf PATH]")
 	fmt.Fprintln(w, "  chaukas report [--data PATH] [--out PATH]")
 	fmt.Fprintln(w, "  chaukas web [--data PATH] [--no-open]")
+	fmt.Fprintln(w, "  chaukas hub [--data PATH] [--no-open]")
+	fmt.Fprintln(w, "  chaukas-agent  # separate one-run Linux client; never install it")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "The first version asks questions only. It does not scan a network or inspect computers.")
+	fmt.Fprintln(w, "The questionnaire asks questions only. The approved Linux agent reads fixed local metadata; Chaukas does not scan a network.")
+}
+
+func runHub(args []string, stdout, stderr io.Writer, passwordPrompt PasswordPrompt) error {
+	flags := flag.NewFlagSet("hub", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataFlag := flags.String("data", "", "encrypted audit results path")
+	noOpen := flags.Bool("no-open", false, "do not open a browser automatically")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("hub does not accept positional arguments")
+	}
+	dataPath := *dataFlag
+	if dataPath == "" {
+		var err error
+		dataPath, err = defaultDataPath("audit-results.enc")
+		if err != nil {
+			return err
+		}
+	}
+	dataPath = filepath.Clean(dataPath)
+	confirm := false
+	if _, err := os.Stat(dataPath); errors.Is(err, os.ErrNotExist) {
+		confirm = true
+	} else if err != nil {
+		return err
+	}
+	passphrase, err := passwordPrompt(confirm)
+	if err != nil {
+		return err
+	}
+	if err := securestore.ValidatePassphrase(passphrase); err != nil {
+		return err
+	}
+	server, address, err := hubui.Start(hubui.Config{DataPath: dataPath, Passphrase: passphrase, Open: !*noOpen})
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	fmt.Fprintf(stdout, "Chaukas audit hub is open at %s\nEncrypted audit data path: %s\n", address, dataPath)
+	fmt.Fprintln(stdout, "No agent listener opens until written permission is recorded in the browser.")
+	fmt.Fprintln(stdout, "Press Ctrl+C to close Chaukas.")
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	<-interrupt
+	return nil
 }
 
 func runWeb(args []string, stdout, stderr io.Writer) error {
