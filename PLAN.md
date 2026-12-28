@@ -56,7 +56,7 @@ Source read in full: [CERT-In PDF](https://www.cert-in.org.in/PDF/Elemental_Cybe
 | VAA.1 | Asked | Are critical assets and applications independently assessed at least yearly, with fixes tracked? |
 | VAA.2 | Asked | Are risk assessments repeated and tailored to the office? |
 
-The later automatic checks in this table are the only planned machine observations. They will report facts from an explicitly installed read-only endpoint agent; they will not scan beyond the owner's approved local network, change settings, run arbitrary commands, or call external services. No discovery, hub, or agent implementation starts until this plan and `THREAT-MODEL.md` are approved.
+The automatic checks in this table are the only planned machine observations. They report facts from a one-run read-only agent; they do not scan a network, change settings, run remote commands, install software, or call external services other than the approved hub connection. This plan and `THREAT-MODEL.md` are approved for Milestone 2 with the constraints below. No Windows agent or network discovery is in this milestone.
 
 ## Screens and user flow
 
@@ -73,15 +73,26 @@ The M1 browser screens and flow are:
 
 The terminal questionnaire remains available as a separate path. M1 has no device inspection, network discovery, auditor account, written-permission workflow, hub, agent, or prior-checkup comparison.
 
-### Later milestones, subject to plan/threat-model approval
+### M2: approved audit, hub, and one-run Linux agent
 
-- Audit setup: auditor and owner names, exact scope, date, written permission, expiry, and permitted actions. No discovery begins until all required fields and consent are recorded.
-- Hub pages on the auditor's Linux or Windows laptop: local welcome/consent, owner/auditor names, exact scope and written permission, one-time agent join, device inventory, evidence review, comparison, and owner/IT reports. Serve only on `127.0.0.1`; enforce same-origin request checks and CSRF tokens, escape displayed data, and reject unexpected Host/Origin values to reduce XSS, CSRF, and DNS-rebinding risk.
-- Agent enrollment: show the fixed read-only checks and required privilege level before a high-entropy, one-use join code is accepted. The code expires quickly and is bound to one audit/device. Hub and agent authenticate each other and encrypt all traffic.
-- Local network discovery: show and validate the exact approved numeric range before a gentle, rate-limited probe of devices, likely device type, open ports, and selected risky services. No exploit, credential attempt, or probe outside the approved range. Stop at the scope boundary.
-- Linux read-only agent checks: OS support and update state; firewall; disk encryption; sudo users and unused accounts; SSH settings; open ports; automatic updates; screen lock; Samba/NFS shares; and selected risky services.
-- Windows read-only agent checks: OS support and update state; antivirus; firewall; disk encryption; administrator and unused accounts; password/lock policy; Remote Desktop; shares; autorun; selected risky or outdated software; and connected Wi-Fi security type.
-- Before an agent starts, show exactly what it reads and whether a check needs elevation. Run as the normal user where possible; explain a specific read-only privileged check and ask before elevation. No shell, remote command, arbitrary file access, settings change, hub-pushed update, remote install, or automatic spreading. Agents stop and remove themselves when the audit ends or after 24 hours.
+1. **Record permission first.** In the local browser, the auditor records the office name, auditor name, date, exact audit scope, the owner's written permission text/reference, and the retention choice. The owner must explicitly confirm the scope and permission before an audit can start. No network endpoint is opened before this confirmation.
+2. **Choose one hub interface.** Show available up interfaces and their numeric addresses. The auditor chooses one address. Keep the questionnaire/audit browser bound to `127.0.0.1` on its own listener. Start a separate TLS listener bound to exactly the chosen interface address and an ephemeral port only while the audit is active. Never bind the agent listener to a wildcard address. No discovery occurs.
+3. **Create trust before enrollment.** Generate a standard Go TLS 1.3 certificate and private key in memory for the active audit. Display the SHA-256 fingerprint of the certificate. A per-device invite contains the hub HTTPS address, that fingerprint, and a 256-bit random secret. The agent must establish TLS 1.3 and compare the exact certificate fingerprint before it sends the secret. The fingerprint is not secret; the random code part is. Do not place a code in a URL path, browser history, process arguments, or logs.
+4. **Consume each invitation once.** The hub accepts each random secret once, rejects it after ten minutes, and atomically consumes it so concurrent agents cannot both enroll. After TLS pin verification and code acceptance, the hub returns a separate short-lived random session token. Only that token authorizes the bounded result submission. The hub does not execute anything sent by an agent.
+5. **Run the Linux agent once.** It is a standalone command-line binary with no install, service, startup entry, or listener. Before asking permission, show the fixed read-only checks and whether the current run is elevated. Read the join code without echoing it; verify the hub fingerprint; ask the local operator to continue; run the fixed checks; send one versioned result; and exit. Enforce a ten-minute total deadline. No retries that replay a consumed code, no helper process, no state file, and no self-update.
+6. **Keep the check list fixed.** Inspect only OS/release and locally available support metadata; update state; firewall state; active disk-encryption indicators; sudo/wheel and relevant human-account status; SSH settings; local listening ports; automatic-update settings; available screen-lock settings; Samba/NFS share configuration; and a fixed list of risky services. Read only named system paths and bounded metadata. If a fact cannot be checked without a forbidden path, missing package, or unsupported environment, report `could_not_check`; do not guess. Never collect passwords, document contents, browsing history, or arbitrary files.
+7. **Handle elevation explicitly.** Normal-user execution is the default. Before any root-only observation, show its exact data and ask. When effective UID is root, clear the environment, use only absolute allowlisted paths, set the working directory to `/`, run no current-directory or user-writable code, and refuse to continue if the executable or any non-sticky parent directory can be changed by another user. A declined or unavailable elevated check is `could_not_check`.
+8. **Confirm device identity and quarantine results.** The hub treats the reported hostname and every result string as hostile, caps request and response sizes, validates a strict schema, and HTML-escapes values in the browser. A result first appears as pending. The owner/auditor confirms the exact PC name before it can count in an audit. Rejecting a pending result deletes it.
+9. **Protect and delete results.** Encrypt accepted results at rest using the existing authenticated encrypted store and an audit passphrase. Do not log result bodies, hostnames, join secrets, session tokens, or passphrases. Set a 30-day retention deadline by default, offer an explicit keep choice, run expiry cleanup while the hub process is open and at the next Chaukas launch, and offer `Delete now` for every audit/result. Deletion removes the encrypted result and its pending/retention metadata. No service or startup entry is added for cleanup.
+10. **Close the audit.** Ending an audit closes the selected-interface TLS listener, invalidates unused codes and agent tokens, clears in-memory key material where Go permits, and leaves the loopback browser separate. The agent exits after sending once or at ten minutes, whichever comes first.
+
+The one-run agent executable itself is user-provided and is not deleted by the process. “Nothing left on the PC” means no agent process, listener, installed copy, service/startup entry, state file, or unencrypted result is left by a run; the original binary remains wherever the operator placed it. Container tests can prove these process/filesystem properties in their container, not every host property.
+
+### Later milestones, still gated
+
+- Windows read-only agent: OS/update support; antivirus; firewall; disk encryption; administrator and unused accounts; password/lock policy; Remote Desktop; shares; autorun; risky/outdated software; and Wi-Fi security. It requires its own approval and is not part of M2.
+- Approved-range network discovery: show and validate the exact numeric range before gentle, rate-limited probes of devices, likely types, open ports, and selected risky services. No exploit, credential attempt, or probe outside scope. It requires its own approval and is not part of M2.
+- Final comparison and reports: compare owner answers with confirmed device observations, produce owner/IT reports, action plan, PDF, and prior-checkup comparison. It is later work.
 - Final report: one-page owner summary, complete IT control list, comparison with the last checkup, PDF export, and a practical 30-day action plan. Each control outcome is `confirmed`, `contradicted`, `proof shown`, `only claimed`, or `could not check`. “Could not check” is never a pass. An owner photo/date is still `proof shown` until independently validated; an observation can only corroborate the specific host fact it checked.
 
 ## Data model
@@ -100,15 +111,14 @@ At rest, the complete serialized record and selected evidence are encrypted with
 
 | Milestone | Work | Gate |
 |---|---|---|
-| 0 | Read the complete CERT-In source; write this recommendation map and threat model. | Done for review; wait for approval before M2–M5. |
-| 1 | Loopback-only bilingual browser self-check; 15-question quick and 45-question full modes; one question per screen; evidence; encrypted save/resume and PDF; plain-language priorities and quick-scope disclosure. Keep the terminal path. Linux run and Windows cross-compile. | Build and test now. |
-| 2 | Local hub, authorization record, encrypted transport, one-time join flow, session expiry, and shared data model. | Requires approval of `PLAN.md` and `THREAT-MODEL.md`. |
-| 3 | Linux read-only agent (fixed allowlisted checks, consent/privilege disclosure, self-removal). | M2 review first. |
-| 4 | Windows read-only agent with matching result schema. | M2 review first. |
-| 5 | Approved-range network discovery with gentle limits and explicit scope enforcement. | M2 review first. |
-| 6 | Cross-check answers against observations, owner and IT reports, 30-day action plan, PDF and prior-checkup comparison. | M2 review first. |
-| 7 | Installers and packaging after both platforms are validated. | After M2–M6. |
-| 8 | GitHub Actions for reproducible checks/builds and release artifacts. | After M1–M7; no publishing without a separate user instruction. |
+| 0 | Read the complete CERT-In source; map all 45 recommendations and record the threat model. | Done. |
+| 1 | Bilingual local questionnaire, quick/full modes, encrypted save/resume and PDF. | Done. |
+| 2 | Permission-gated local hub; one chosen-interface TLS 1.3 listener; one-use fingerprint-bound join; Linux one-run agent; pending owner confirmation; encrypted results/retention/deletion. | Approved; build and test now. No discovery or Windows agent. |
+| 3 | Windows one-run read-only agent with the same result schema and lifetime/safety rules. | Not started; separate approval. |
+| 4 | Approved-range network discovery with gentle limits and scope enforcement. | Not started; separate approval. |
+| 5 | Answer/observation comparison, owner and IT reports, 30-day action plan, PDF, and prior-checkup comparison. | Not started; gated. |
+| 6 | Installers and packaging after both agents are validated. | Not started. |
+| 7 | GitHub Actions for reproducible checks/builds and release artifacts. | Not started. No publishing without a separate instruction. |
 
 ## Test plan
 
@@ -128,5 +138,5 @@ M1 tests must include:
 - `go test ./...`, `go vet ./...`, Linux build/run, and `GOOS=windows GOARCH=amd64 go build ./...`.
 - README commands are exercised as written; no network calls at app runtime. Windows execution is reported as untested unless a Windows host/VM is available.
 
-Future milestones add authorization, scope-boundary, replay/expiry, mutual-authentication, fixed-check allowlist, privilege, no-command, no-self-spread, stop/removal, network rate-limit, and comparison/report tests before those features are considered complete.
+M2 tests must include a fake hub; wrong/tampered hub certificate; code replay and expiry; two agents racing to consume a code; agent deadline; exact selected-interface binding and no client listener; strict size/schema limits; hostile hostname escaping; hub crash during an audit; owner confirm/reject; encrypted result retention and delete-now/expiry behavior; root executable/path/environment checks; no unencrypted/local runtime leftovers; and real Ubuntu, Debian, and Fedora containers. Container limits must be listed: shared host kernel, no proof of physical NIC isolation or hardware-backed disk encryption, and no proof of behavior on a full bare-metal desktop or every systemd/boot configuration. Windows execution and network discovery are outside M2.
 
