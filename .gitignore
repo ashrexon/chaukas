@@ -1,6 +1,8 @@
 /dist/
 /checkup.enc
 /checkup-report.pdf
+*.enc
+*.pdf
 *.chaukas.enc
 *.chaukas.pdf
 .idea/

@@ -21,3 +21,11 @@ PDFjet also embeds Noto Sans Devanagari Regular and Bold for Hindi text. Noto Sa
 
 `github.com/go-text/typesetting-utils` is used by the upstream typesetting module's tests and is not linked into Chaukas. `golang.org/x/net` and `golang.org/x/text` appear in the broader `x/crypto` module graph but are not needed by Chaukas packages according to `go mod why -m`.
 
+## Screenshot tooling (development only)
+
+| Package | Version | License | Reason |
+|---|---:|---|---|
+| `playwright` for Python | `1.58.0` | Apache-2.0 | Drives the real local browser screens to capture bilingual screenshots with fake data. It is not linked into the application and is not needed to run Chaukas. |
+
+Screenshot generation also requires Playwright's Chromium browser. Install it only when regenerating the checked-in screenshots with `python3 -m playwright install chromium`.
+

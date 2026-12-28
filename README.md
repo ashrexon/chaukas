@@ -1,69 +1,58 @@
-> **Warning: local training/self-check use only.** Chaukas is a self-check based on a CERT-In baseline. It is not a CERT-In audit, approval, or certificate.
-
 # Chaukas (चौकस)
 
-An offline, open source security checkup for small Indian offices.
+An offline, bilingual security self-check for small Indian offices.
 
-Chaukas helps an office review 45 recommendations in the CERT-In *15 Elemental Cyber Defense Controls for MSMEs*. The first milestone asks questions in English or Hindi, lets the owner attach selected evidence, saves the checkup encrypted on the computer, and exports an encrypted PDF.
+> **Warning: local training and self-check use only.** This is not an official CERT-In audit, approval, or certificate.
 
-M1 does not listen on a network, scan devices, or inspect computers. It reads an image only when the owner explicitly gives its path as evidence. It does not collect passwords, other file contents, or browsing history. It has no cloud service, account, analytics, or tracking.
+## What is CSRF?
+
+CSRF is when a bad website tricks a browser into sending an unwanted request to another page that is already open. Chaukas checks the form's Origin and asks for a hidden, unpredictable session token. Its session cookie is private to the browser. The page also rejects unexpected names for its local address, which helps stop DNS rebinding: a hostile site cannot point a name at the local page and have Chaukas accept that name.
+
+## What Milestone 1 does
+
+The browser questionnaire asks about the office's practices. It does not inspect computers or scan a network. The quick checkup asks 15 selected questions and is designed for under 10 minutes; that timing has not yet been measured with office owners. Its result lists the other 30 CERT-In recommendations as not covered. The optional full checkup asks all 45.
+
+Each question has five answers: **Yes**, **Partly**, **No**, **Don't know**, and **Not applicable**. “Don't know” is a gap. A result uses your answers only and shows up to three items to work on first in plain words. Dates and PNG/JPEG screenshots are optional evidence on selected questions. Chaukas reads only an image you pick; it does not check the image independently. Hide private details before attaching it.
+
+Answers and selected images are encrypted on this computer using the passphrase you choose. The passphrase is not saved. The browser can download a password-encrypted PDF after the checkup. There is no account, cloud service, tracking, or app-initiated outbound connection.
 
 ## Requirements
 
-- Go 1.26 or newer to build or run from source.
-- Linux or Windows. The Linux version is run-tested. Windows is cross-compiled from Linux; native Windows execution has not yet been tested.
-- A terminal for the hidden checkup passphrase prompt.
-
-The first source build downloads the recorded Go modules. After the program is built, the checkup itself does not need internet access.
+- Go 1.26 or newer to run from source.
+- Linux or Windows and a web browser. On Linux, `xdg-open` is needed for automatic browser opening.
+- Internet access may be needed the first time Go downloads the pinned modules. The running questionnaire uses only its local page.
 
 ## Quick start
 
-From the repository folder:
+From the repository folder, run one command:
 
 ```sh
-go run ./cmd/chaukas run
-go run ./cmd/chaukas report
+go run ./cmd/chaukas web
 ```
 
-The first command asks for a language, office name, date, and 45 answers. It then saves the encrypted checkup and PDF under your operating system's user configuration folder in `Chaukas/`. The second command opens the saved checkup and exports the PDF again. Both files use private permissions on Linux. On Windows, the folder uses the current user's configuration location and inherited Windows ACLs.
+Chaukas opens a browser at an address beginning with `http://127.0.0.1:`. Keep the terminal open while using it; press Ctrl+C there to close Chaukas. Pick English or हिन्दी, choose Quick or Full, enter an office label, then create a passphrase of at least 12 characters.
 
-Choose a long passphrase of 12 to 127 bytes. It protects the checkup and the PDF. Chaukas does not save it. Keep it safe: a lost passphrase cannot be recovered.
-
-## The first result
-
-For each answer, Chaukas keeps the original CERT-In recommendation ID. Choices are **Yes**, **Partly**, **No**, **Don't know**, and **Not applicable**. “Don't know” is listed as a gap. “Partly” and “No” are gaps too. “Not applicable” is listed separately and is not counted as a gap or a pass.
-
-Important questions ask whether you want to add a date or a photo/screenshot. You must choose an image path yourself. Only that selected PNG or JPEG is read; the path is not saved. Images are limited to 4 MiB each and 12 MiB total. Redact customer information, names, secrets, and unrelated details before attaching evidence.
-
-The report uses these M1 result labels:
-
-- **Proof shown:** you attached a date or image. Chaukas has not independently checked it.
-- **Only claimed:** the result is based on your answer. This includes “Not applicable,” which stays clearly marked as your claim.
-- **Could not check:** you chose “Don't know.” It is a gap and never a pass.
-
-M1 has no automatic device checks, so it cannot report “confirmed” or “contradicted.” It gives counts and control IDs to review, not a security score.
-
-## Commands
-
-Pick Hindi or English directly:
+To resume a saved checkup, run the same command again and choose “Continue a saved checkup.” To use a chosen file location or skip automatic browser opening:
 
 ```sh
-go run ./cmd/chaukas run --lang hi
-go run ./cmd/chaukas run --lang en
+go run ./cmd/chaukas web --data ./sample-office.enc --no-open
 ```
 
-To use explicit locations:
+The terminal prints the encrypted file path. Only one saved checkup is allowed at that path; remove that file after you no longer need it to start a fresh checkup.
 
-```sh
-go run ./cmd/chaukas run --lang en --data ./office-checkup.enc --pdf ./office-report.pdf
-go run ./cmd/chaukas report --data ./office-checkup.enc --out ./office-report.pdf
-```
+## Screenshots
 
-The checkup and PDF paths must be different. The PDF is password-protected with the same passphrase. The image evidence you selected is included in the encrypted PDF and encrypted checkup file.
+The checked-in screenshots were captured from the running local app with fake “Sample Office” answers. They show setup, every question in both checkup modes, saved/resume, and both result types.
 
-On Ubuntu 22.04, the report renders visibly in Poppler, but `pdftotext` returned no text for the Hindi PDF. Text extraction and screen-reader accessibility are not verified in M1; use a PDF viewer to read the current report.
+- English: [setup](screenshots/en/home.png), [quick result](screenshots/en/quick-result.png), [full result](screenshots/en/full-result.png), [question screens](screenshots/en/)
+- हिन्दी: [शुरुआत](screenshots/hi/home.png), [त्वरित नतीजा](screenshots/hi/quick-result.png), [पूरा नतीजा](screenshots/hi/full-result.png), [सवालों की स्क्रीन](screenshots/hi/)
+- [Screenshot index](screenshots/README.md)
 
-## Development checks
+## Reset and cleanup
+
+“Save and continue later” encrypts the answers before returning to the start page. To discard a saved checkup, close Chaukas, then delete only the encrypted path printed by the terminal. For the default location, it is `browser-checkup.enc` inside the `Chaukas` folder under your operating system's user configuration directory. The encrypted PDF is downloaded by your browser; delete that download separately if you want to remove it. Chaukas does not use Docker, create a service, or change network settings.
+
+## Development and screenshot capture
 
 ```sh
 go test ./...
@@ -71,20 +60,23 @@ go vet ./...
 GOOS=windows GOARCH=amd64 go build -o dist/chaukas.exe ./cmd/chaukas
 ```
 
-To build and run on Linux:
+For screenshots, run these development-only commands once, then regenerate captures as needed:
 
 ```sh
+python3 -m pip install -r requirements-dev.txt
+python3 -m playwright install chromium
 go build -o dist/chaukas ./cmd/chaukas
-./dist/chaukas run --lang en
+python3 scripts/capture_screenshots.py
 ```
+
+This uses only fake answers and temporary encrypted data. Playwright is not a runtime dependency.
 
 ## Source and scope
 
 - [CERT-In control baseline (official PDF)](https://www.cert-in.org.in/PDF/Elemental_Cyber_Defense_Controls_for_MSME.pdf)
 - [Delhi IT Department copy](https://it.delhi.gov.in/sites/default/files/IT/generic_multiple_files/elemental_cyber_defense.pdf)
-- The full 45-item mapping and milestones are in [`PLAN.md`](PLAN.md).
-- The threat boundaries are in [`THREAT-MODEL.md`](THREAT-MODEL.md).
-- Go modules and font licenses are recorded in [`DEPENDENCIES.md`](DEPENDENCIES.md).
+- The complete 45-item mapping and milestone gates are in [`PLAN.md`](PLAN.md).
+- The browser threat model and later-stage boundaries are in [`THREAT-MODEL.md`](THREAT-MODEL.md).
+- Direct and development dependencies and their reasons/licences are recorded in [`DEPENDENCIES.md`](DEPENDENCIES.md).
 
-The local hub, written authorization flow, agents, and network discovery are not part of M1. They require approval of the plan and threat model before work starts.
-
+Hub authorization, agents, and network discovery are not in Milestone 1. No work on those features begins until `PLAN.md` and `THREAT-MODEL.md` are approved.

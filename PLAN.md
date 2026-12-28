@@ -62,15 +62,16 @@ The later automatic checks in this table are the only planned machine observatio
 
 ### M1: local self-check
 
-M1 is a command-line application, not a listening web server. It has these user-facing screens/prompts:
+M1 opens a browser page served only on IPv4 loopback (`127.0.0.1`) when the owner runs `chaukas web`. The address uses an ephemeral port and the server accepts only its exact Host value. State-changing forms require an unpredictable CSRF token; requests require the local Origin or an opaque `null` Origin plus that token; the session cookie is HttpOnly and SameSite=Strict. The page uses Go's escaping HTML templates, a no-script Content Security Policy, no external assets, and no CORS. No browser request can select a network target or reach a hub, agent, or discovery function.
 
-1. Language choice: English or Hindi.
-2. Local checkup name, office name, and date (optional scope note; no real audit permission is claimed in M1).
-3. One plain question per each of the 45 recommendation IDs. Choices are Yes, Partly, No, Don't know, and Not applicable. “Don't know” is a gap. Important items offer an evidence date or a user-selected photo/screenshot; evidence is optional and is labelled as owner-submitted, not independently verified.
-4. First-result summary: response counts and a list of gaps, with no pass score or certification claim.
-5. Full report export as an encrypted PDF. Answers and selected evidence stay in an encrypted local data file.
+The M1 browser screens and flow are:
 
-M1 intentionally has no devices, scans, auditor account, network listener, permissions workflow, or comparison with a prior report.
+1. Setup: English/Hindi switch, owner-entered office label and date, Quick (15 questions) or Full (all 45), and a new encryption passphrase. No written audit permission is claimed or requested for this self-check.
+2. One question per page, with five large answer choices, progress, a back button, language switch, and “save and continue later.” Answers are encrypted after each submission. Important questions offer an optional date or explicitly selected PNG/JPEG image; image paths are not saved.
+3. First result: up to three answer-based next steps in plain words, no pass score, and a self-check notice. The quick result explicitly lists all 30 recommendations it did not ask; those items are not presented as passed or checked.
+4. Optional password-encrypted PDF download after completion. The owner can return later with the passphrase to continue the encrypted draft.
+
+The terminal questionnaire remains available as a separate path. M1 has no device inspection, network discovery, auditor account, written-permission workflow, hub, agent, or prior-checkup comparison.
 
 ### Later milestones, subject to plan/threat-model approval
 
@@ -100,7 +101,7 @@ At rest, the complete serialized record and selected evidence are encrypted with
 | Milestone | Work | Gate |
 |---|---|---|
 | 0 | Read the complete CERT-In source; write this recommendation map and threat model. | Done for review; wait for approval before M2–M5. |
-| 1 | Bilingual 45-question local questionnaire, evidence prompt/attachment, encrypted local storage, first result, encrypted PDF. Linux run and Windows cross-compile. | Build and test now. |
+| 1 | Loopback-only bilingual browser self-check; 15-question quick and 45-question full modes; one question per screen; evidence; encrypted save/resume and PDF; plain-language priorities and quick-scope disclosure. Keep the terminal path. Linux run and Windows cross-compile. | Build and test now. |
 | 2 | Local hub, authorization record, encrypted transport, one-time join flow, session expiry, and shared data model. | Requires approval of `PLAN.md` and `THREAT-MODEL.md`. |
 | 3 | Linux read-only agent (fixed allowlisted checks, consent/privilege disclosure, self-removal). | M2 review first. |
 | 4 | Windows read-only agent with matching result schema. | M2 review first. |
@@ -115,6 +116,11 @@ M1 tests must include:
 
 - Every source ID appears exactly once, with English/Hindi text and the five allowed answer values.
 - The questionnaire and report render both languages; Hindi is shaped and legible in the PDF.
+- Browser binds only to `127.0.0.1`; unexpected Host, forwarded host, remote address, foreign/missing Origin, cross-site Fetch Metadata, and bad CSRF token are rejected. A `null` Origin is accepted only with a valid session CSRF token and exact Host.
+- Browser output escapes office-supplied text, returns no-store/security headers, and sets a CSP with scripts disabled.
+- Quick mode contains 15 unique source-mapped items; the result lists all other 30. Full mode contains all 45.
+- Browser back/edit, language switch, save/restart/resume, selected evidence, and encrypted report download work in a real browser.
+- Capture every question screen in English and Hindi for both quick and full progress, setup, saved/resume, and both result screens using fake office data.
 - Each important question offers evidence; date/image evidence is bounded and attached only by explicit user choice.
 - Encrypted store round-trips; wrong passphrase and tampered ciphertext fail closed; plaintext answers/evidence are not present in the stored file; private file permissions and atomic replacement work on Linux.
 - First result counts all answer states correctly, treats “don't know” as a gap, and does not call N/A a gap or claim a pass.
