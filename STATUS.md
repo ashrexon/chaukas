@@ -9,9 +9,17 @@ Updated: 2026-12-28
 - Wrote `THREAT-MODEL.md` for a stolen hub, stolen join code, fake agent, fake hub, and malicious local network device.
 - Wrote a simple five-question introduction in `LEARN.md`.
 
-## In progress
+## Milestone 1 verification
 
-- Milestone 1 implementation and verification: bilingual questionnaire, evidence, encrypted local store, first result, encrypted PDF, Linux run and Windows cross-build.
+- `go test ./...`: passed on Ubuntu 22.04.5 LTS with Go 1.27.5.
+- `go vet ./...`: passed.
+- Linux amd64 build: passed.
+- Windows amd64 cross-build: passed; output identified as a PE32+ executable. It has not been run on Windows.
+- Interactive CLI run with fake “Chaukas Test Office” answers: 45 Yes answers, 22 dated evidence entries, zero gaps. Re-export through the real `report` command succeeded.
+- Automated integration test: selected PNG evidence was saved inside the encrypted store and included in the encrypted PDF; wrong passphrase was rejected; no original evidence path or plaintext office name was present in the encrypted file.
+- `pdfinfo` reported AES-256 encryption and six pages. The report rendered visibly in a PDF viewer. `pdftotext` on Ubuntu 22.04 returned no text for the Hindi report; text extraction and screen-reader accessibility are not verified.
+- `strace` observed no network syscalls while the Go test suite ran. M1 has no network listener or network discovery code.
+- No test weakened or skipped.
 
 ## Not started / intentionally gated
 
@@ -20,6 +28,8 @@ Updated: 2026-12-28
 
 ## Known verification limits
 
-- Native Windows execution cannot be established from this Linux environment; cross-compilation will be tested and reported separately.
+- Native Windows execution cannot be established from this Linux environment; the Windows executable was only cross-compiled.
 - Any self-check answers and owner-submitted screenshots are not independently verified in M1.
+- Hindi wording has not had an independent native-reader review.
+- Hindi PDF text extraction/screen-reader behavior remains unverified and is described in `README.md`.
 

@@ -22,7 +22,7 @@ Chaukas is an offline self-check for a small office. Milestone 1 is a local comm
 
 ### Security goals
 
-Keep M1 private at rest, avoid exposing a network service, preserve the source mapping, and make evidence provenance clear. Later, require recorded written permission before any discovery or agent connection; stay within the exact range; authenticate both endpoints; keep agents read-only and limited to a fixed check list; expire and consume codes; stop agents by audit end or 24 hours; and never collect passwords, file contents, or browsing history.
+Keep M1 private at rest, avoid exposing a network service, preserve the source mapping, and make evidence provenance clear. Later, require recorded written permission before any discovery or agent connection; stay within the exact range; authenticate both endpoints; keep agents read-only and limited to a fixed check list; expire and consume codes; stop and remove agents by audit end or after 24 hours; and never collect passwords, file contents, or browsing history.
 
 ## Threats and controls
 
@@ -40,6 +40,7 @@ Keep M1 private at rest, avoid exposing a network service, preserve the source m
 - **Integrity:** version the schema, bind ciphertext to format/version metadata, authenticate all encrypted content, reject tampering, and atomically replace stores. Control IDs come from the checked-in catalog.
 - **Web risks in the later hub:** bind the listener to `127.0.0.1`; require same-origin and CSRF tokens for state changes; validate Host and Origin and reject unexpected hostnames/IPs; use restrictive content security policy; escape all user/agent text; do not use unsafe HTML; no cross-origin resource sharing. Browser cookies do not establish device identity.
 - **Privilege:** agents run as the normal user first. A check needing elevation is clearly named with its exact read-only data, asks the operator, and can be skipped. No hidden elevation.
+- **Agent boundary:** the agent exposes no shell, arbitrary remote command, file browser, file read, setting change, pushed update, remote installer, or self-spreading behavior. It reads only the enumerated host facts and stops/removes itself at audit end or 24 hours after enrollment.
 - **Data minimization:** no passwords, file contents, or browser history. Do not enumerate user documents. Keep only host facts needed for listed controls; allow the owner to delete the encrypted audit data.
 - **Limitations:** Chaukas is a self-check and evidence organizer, not an official CERT-In audit or certificate. A device observation is not proof of organization-wide compliance.
 

@@ -11,7 +11,7 @@ Source read in full: [CERT-In PDF](https://www.cert-in.org.in/PDF/Elemental_Cybe
 | ID | Coverage | What Chaukas asks or may observe |
 |---|---|---|
 | EAM.1 | Asked | Is there a current list of equipment, software, and important information, with sensitive items identified? |
-| EAM.2 | Asked | Are asset purchase, assignment, location, condition, and safe retirement tracked? |
+| EAM.2 | Asked | Are asset purchase, deployment/use, location, current status, condition, and safe retirement tracked? |
 | NES.1 | Both | Are office and device firewalls enabled and reviewed? A later endpoint check can read the host firewall state. |
 | NES.2 | Both | Is office Wi-Fi protected and separated for guests? A later Windows check can report the connected Wi-Fi security type; it cannot audit the router or every network. |
 | NES.3 | Asked | Is remote access made through an encrypted VPN with MFA? |
@@ -75,17 +75,20 @@ M1 intentionally has no devices, scans, auditor account, network listener, permi
 ### Later milestones, subject to plan/threat-model approval
 
 - Audit setup: auditor and owner names, exact scope, date, written permission, expiry, and permitted actions. No discovery begins until all required fields and consent are recorded.
-- Hub pages: local welcome/consent, scope and permission, one-time agent join, device inventory, evidence review, comparison, and owner/IT reports. Serve only on `127.0.0.1`; enforce same-origin request checks and CSRF tokens, escape displayed data, and reject unexpected Host/Origin values to reduce XSS, CSRF, and DNS-rebinding risk.
-- Agent enrollment: show the fixed read-only checks and required privilege level before a one-use expiring join code is accepted.
-- Local network discovery: show and validate the exact approved range before a gentle, rate-limited probe; stop at the scope boundary.
-- Final report: owner summary, complete control-by-control evidence, comparison to last checkup, and a 30-day action plan. “Could not check” is never a pass.
+- Hub pages on the auditor's Linux or Windows laptop: local welcome/consent, owner/auditor names, exact scope and written permission, one-time agent join, device inventory, evidence review, comparison, and owner/IT reports. Serve only on `127.0.0.1`; enforce same-origin request checks and CSRF tokens, escape displayed data, and reject unexpected Host/Origin values to reduce XSS, CSRF, and DNS-rebinding risk.
+- Agent enrollment: show the fixed read-only checks and required privilege level before a high-entropy, one-use join code is accepted. The code expires quickly and is bound to one audit/device. Hub and agent authenticate each other and encrypt all traffic.
+- Local network discovery: show and validate the exact approved numeric range before a gentle, rate-limited probe of devices, likely device type, open ports, and selected risky services. No exploit, credential attempt, or probe outside the approved range. Stop at the scope boundary.
+- Linux read-only agent checks: OS support and update state; firewall; disk encryption; sudo users and unused accounts; SSH settings; open ports; automatic updates; screen lock; Samba/NFS shares; and selected risky services.
+- Windows read-only agent checks: OS support and update state; antivirus; firewall; disk encryption; administrator and unused accounts; password/lock policy; Remote Desktop; shares; autorun; selected risky or outdated software; and connected Wi-Fi security type.
+- Before an agent starts, show exactly what it reads and whether a check needs elevation. Run as the normal user where possible; explain a specific read-only privileged check and ask before elevation. No shell, remote command, arbitrary file access, settings change, hub-pushed update, remote install, or automatic spreading. Agents stop and remove themselves when the audit ends or after 24 hours.
+- Final report: one-page owner summary, complete IT control list, comparison with the last checkup, PDF export, and a practical 30-day action plan. Each control outcome is `confirmed`, `contradicted`, `proof shown`, `only claimed`, or `could not check`. “Could not check” is never a pass. An owner photo/date is still `proof shown` until independently validated; an observation can only corroborate the specific host fact it checked.
 
 ## Data model
 
 The shared, versioned local result format is planned to contain:
 
 - `assessment`: opaque ID, schema version, created/updated timestamps, chosen language, owner-provided office/checkup name, scope text, assessment date, and later the auditor/permission record.
-- `responses[]`: exact control ID, answer enum (`yes`, `partly`, `no`, `dont_know`, `not_applicable`), optional owner note, and update time.
+- `responses[]`: exact control ID, answer enum (`yes`, `partly`, `no`, `dont_know`, `not_applicable`), and update time.
 - `evidence[]`: opaque ID, control ID, evidence kind (`date` or `image`), owner-provided date, encrypted user-selected image bytes where chosen, media type, and a short optional label. Do not save an original full path. Do not inspect folders or collect other files.
 - `observations[]`: later only, source (`owner`, `linux_agent`, `windows_agent`, `network_discovery`), control/device IDs, check name from the fixed catalog, result enum (`confirmed`, `contradicted`, `could_not_check`), timestamp, and small typed value. Never store passwords, file contents, or browser history.
 - `report metadata`: generated time, language, prior-checkup reference, action-plan entries, and export format.

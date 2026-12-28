@@ -1,0 +1,7 @@
+/dist/
+/checkup.enc
+/checkup-report.pdf
+*.chaukas.enc
+*.chaukas.pdf
+.idea/
+.vscode/
