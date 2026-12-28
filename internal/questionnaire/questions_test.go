@@ -25,8 +25,8 @@ func TestCatalogHasAll45ControlsInSourceOrder(t *testing.T) {
 			important++
 		}
 	}
-	if important == 0 {
-		t.Fatal("no questions ask for evidence")
+	if important != 22 {
+		t.Fatalf("got %d questions that ask for evidence, want 22", important)
 	}
 }
 

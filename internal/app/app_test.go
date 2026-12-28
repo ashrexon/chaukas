@@ -1,11 +1,13 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +21,29 @@ import (
 )
 
 const integrationPassphrase = "mango-river-office-2026"
+
+func TestAskChoiceMapsAllFiveAnswers(t *testing.T) {
+	cases := []struct {
+		input string
+		want  model.Answer
+	}{
+		{"1\n", model.Yes},
+		{"2\n", model.Partly},
+		{"3\n", model.No},
+		{"4\n", model.DontKnow},
+		{"5\n", model.NotApplicable},
+	}
+	for _, test := range cases {
+		reader := bufio.NewReader(strings.NewReader(test.input))
+		got, err := askChoice(reader, io.Discard, model.English, "")
+		if err != nil {
+			t.Fatalf("input %q: %v", test.input, err)
+		}
+		if got != test.want {
+			t.Errorf("input %q mapped to %q, want %q", test.input, got, test.want)
+		}
+	}
+}
 
 func TestRunHindiCheckupSavesEncryptedEvidenceAndPDF(t *testing.T) {
 	dir := t.TempDir()
