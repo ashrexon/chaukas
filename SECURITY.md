@@ -2,7 +2,7 @@
 
 ## Scope
 
-The current scope includes Milestone 1 and Milestone 2: the loopback browser/terminal self-check, a permission-gated local hub, and a one-run Linux agent. There is no Windows agent, network discovery, account, or cloud service.
+The current scope includes Milestone 1 and Milestone 2: the loopback browser/terminal self-check, a permission-gated local hub, a one-run Linux agent, and a host-side one-shot cleanup task for default-retention audit data. There is no Windows agent, network discovery, account, or cloud service.
 
 Chaukas is a self-check based on CERT-In material. It does not certify that a device or office is secure. Owner-provided answers and evidence are not independently verified in M1.
 
@@ -18,7 +18,7 @@ Checkup records use authenticated encryption with a key derived from the passphr
 
 Images are read only when the owner explicitly selects them. They are stored in the encrypted checkup and included in the encrypted PDF. Remove sensitive or unrelated information from an image before attaching it.
 
-Hub results are encrypted at rest and the PDF export is password encrypted. Default expiry runs while Chaukas is open and at the next launch. If the hub is closed when the deadline passes, the encrypted file remains until launch. Delete now removes Chaukas' file but cannot securely overwrite storage snapshots or backups. No result passphrase is saved.
+Hub results are encrypted at rest and the PDF export is password encrypted. Default expiry uses a one-shot user-level operating-system task and also runs while Chaukas is open and at the next launch. Linux uses systemd; Windows uses Task Scheduler without storing a password. A powered-off computer runs a missed task when its scheduler resumes. Keep-until-deleted and Delete now cancel the task. Delete now removes Chaukas' file but cannot securely overwrite storage snapshots or backups. No result passphrase is saved.
 
 The browser servers accept only their exact loopback Host, require a per-session CSRF token for each state change, reject foreign Origins and cross-site Fetch Metadata, escape rendered input, and disable scripts with CSP. An opaque `Origin: null` is accepted only when the CSRF token and exact Host are valid. They use plain HTTP on loopback and do not protect against a hostile local process or a compromised browser. The agent listener is separate, TLS-pinned, bound only to the selected interface, and open only during an audit.
 

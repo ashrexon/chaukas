@@ -12,7 +12,10 @@ import (
 	"github.com/ashrexon/chaukas/internal/securestore"
 )
 
-const MaxSavedResults = 256
+const (
+	MaxSavedResults  = 256
+	DefaultRetention = 30 * 24 * time.Hour
+)
 
 type AuditDetails struct {
 	Office        string    `json:"office"`
@@ -104,6 +107,9 @@ func (s *Store) Append(p Pending) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if retentionExpired(s.details, time.Now()) {
+		return errors.New("audit retention has expired")
+	}
 	if len(s.results) >= MaxSavedResults {
 		return errors.New("audit has reached the result limit")
 	}
@@ -118,6 +124,9 @@ func (s *Store) Append(p Pending) error {
 func (s *Store) Decide(id string, confirmed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if retentionExpired(s.details, time.Now()) {
+		return errors.New("audit retention has expired")
+	}
 	index := -1
 	for i := range s.results {
 		if s.results[i].ID == id {
@@ -145,11 +154,14 @@ func (s *Store) SetKeepForever(keep bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.details
+	if keep && retentionExpired(old, time.Now()) {
+		return errors.New("expired audit results cannot be retained")
+	}
 	s.details.KeepForever = keep
 	if keep {
 		s.details.RetainUntil = time.Time{}
-	} else if s.details.RetainUntil.IsZero() {
-		s.details.RetainUntil = s.details.Created.Add(30 * 24 * time.Hour)
+	} else if old.KeepForever || s.details.RetainUntil.IsZero() {
+		s.details.RetainUntil = time.Now().UTC().Add(DefaultRetention)
 	}
 	if err := s.saveLocked(s.results); err != nil {
 		s.details = old
@@ -169,6 +181,10 @@ func (s *Store) Expire(now time.Time) (bool, error) {
 	}
 	s.results = nil
 	return true, nil
+}
+
+func retentionExpired(details AuditDetails, now time.Time) bool {
+	return !details.KeepForever && !details.RetainUntil.IsZero() && !now.Before(details.RetainUntil)
 }
 
 func (s *Store) DeleteNow() error {

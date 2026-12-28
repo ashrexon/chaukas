@@ -2,6 +2,8 @@ package securestore
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,12 +31,19 @@ func TestEncryptDecryptAndRejectWrongKeyOrTampering(t *testing.T) {
 	if _, err := Decrypt("wrong-mango-river-office", encrypted); err == nil {
 		t.Fatal("wrong passphrase was accepted")
 	}
-	tampered := append([]byte(nil), encrypted...)
-	for i := len(tampered) - 2; i >= 0; i-- {
-		if tampered[i] >= 'A' && tampered[i] <= 'Z' {
-			tampered[i] = 'B'
-			break
-		}
+	var saved envelope
+	if err := json.Unmarshal(encrypted, &saved); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := base64.RawStdEncoding.DecodeString(saved.Ciphertext)
+	if err != nil || len(sealed) == 0 {
+		t.Fatalf("could not decode encrypted test payload: %v", err)
+	}
+	sealed[0] ^= 1
+	saved.Ciphertext = base64.RawStdEncoding.EncodeToString(sealed)
+	tampered, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := Decrypt(testPassphrase, tampered); err == nil {
 		t.Fatal("tampered encrypted file was accepted")

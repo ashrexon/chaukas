@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/ashrexon/chaukas/internal/audit"
 	"github.com/ashrexon/chaukas/internal/report"
+	"github.com/ashrexon/chaukas/internal/retention"
 )
 
 const maxFormBytes = 16 << 10
@@ -28,12 +30,14 @@ const maxFormBytes = 16 << 10
 type Config struct {
 	DataPath, Passphrase string
 	Open                 bool
+	Retention            retention.Manager
 }
 type Server struct {
 	mu                         sync.Mutex
 	host, origin, csrf, cookie string
 	dataPath, passphrase       string
 	store                      *audit.Store
+	retention                  retention.Manager
 	listener                   *audit.Listener
 	server                     *http.Server
 	stop                       chan struct{}
@@ -65,6 +69,14 @@ func Start(cfg Config) (*Server, string, error) {
 	if len(cfg.Passphrase) < 12 {
 		return nil, "", errors.New("audit passphrase must be at least 12 bytes")
 	}
+	absolutePath, err := filepath.Abs(cfg.DataPath)
+	if err != nil {
+		return nil, "", err
+	}
+	cfg.DataPath = absolutePath
+	if cfg.Retention == nil {
+		cfg.Retention = retention.New()
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, "", err
@@ -81,7 +93,7 @@ func Start(cfg Config) (*Server, string, error) {
 		_ = ln.Close()
 		return nil, "", err
 	}
-	s := &Server{host: host, origin: "http://" + host, csrf: base64.RawURLEncoding.EncodeToString(csrfBytes), cookie: base64.RawURLEncoding.EncodeToString(cookieBytes), dataPath: cfg.DataPath, passphrase: cfg.Passphrase, stop: make(chan struct{})}
+	s := &Server{host: host, origin: "http://" + host, csrf: base64.RawURLEncoding.EncodeToString(csrfBytes), cookie: base64.RawURLEncoding.EncodeToString(cookieBytes), dataPath: cfg.DataPath, passphrase: cfg.Passphrase, retention: cfg.Retention, stop: make(chan struct{})}
 	if _, statErr := os.Stat(cfg.DataPath); statErr == nil {
 		store, openErr := audit.OpenStore(cfg.DataPath, cfg.Passphrase, audit.AuditDetails{})
 		if openErr != nil {
@@ -90,8 +102,19 @@ func Start(cfg Config) (*Server, string, error) {
 		}
 		if _, statAgain := os.Stat(cfg.DataPath); statAgain == nil {
 			s.store = store
+			details := store.Details()
+			if details.KeepForever {
+				if err := s.retention.Cancel(cfg.DataPath); err != nil {
+					s.cleanupError = "The old automatic cleanup task could not be removed. Check the local task permissions."
+				}
+			} else if err := s.retention.Schedule(cfg.DataPath, details.RetainUntil); err != nil {
+				s.cleanupError = "Could not restore the automatic 30-day cleanup task. Keep Chaukas open until this is fixed or delete the audit now."
+			}
 		} else if errors.Is(statAgain, os.ErrNotExist) {
 			s.expired = true
+			if err := s.retention.Cancel(cfg.DataPath); err != nil {
+				s.cleanupError = "Expired data is gone, but its old cleanup task could not be removed."
+			}
 		} else {
 			_ = ln.Close()
 			return nil, "", statAgain
@@ -128,7 +151,7 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) expiryLoop() {
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -136,22 +159,7 @@ func (s *Server) expiryLoop() {
 			return
 		case now := <-ticker.C:
 			s.mu.Lock()
-			if s.store != nil {
-				if expired, err := s.store.Expire(now); err != nil {
-					s.cleanupError = "The expired encrypted result file could not be deleted. Check the local file permissions and use Delete now."
-					if s.listener != nil {
-						_ = s.listener.Close()
-						s.listener = nil
-					}
-				} else if expired {
-					if s.listener != nil {
-						_ = s.listener.Close()
-						s.listener = nil
-					}
-					s.store = nil
-					s.expired = true
-				}
-			}
+			s.expireDueLocked(now)
 			s.mu.Unlock()
 		}
 	}
@@ -200,6 +208,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expireDueLocked(time.Now())
 	switch r.URL.Path {
 	case "/":
 		if r.Method != http.MethodGet {
@@ -249,6 +258,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.delete(w)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) expireDueLocked(now time.Time) {
+	if s.store == nil {
+		return
+	}
+	details := s.store.Details()
+	if details.KeepForever || details.RetainUntil.IsZero() || now.Before(details.RetainUntil) {
+		return
+	}
+	expired, err := s.store.Expire(now)
+	if err != nil {
+		s.cleanupError = "The expired encrypted result file could not be deleted. Check the local file permissions and use Delete now."
+		if s.listener != nil {
+			_ = s.listener.Close()
+			s.listener = nil
+		}
+		return
+	}
+	if expired {
+		if s.listener != nil {
+			_ = s.listener.Close()
+			s.listener = nil
+		}
+		s.store = nil
+		s.expired = true
+		if err := s.retention.Cancel(s.dataPath); err != nil {
+			s.cleanupError = "Expired data is gone, but its old cleanup task could not be removed."
+		}
 	}
 }
 
@@ -310,15 +349,27 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	keep := r.FormValue("keep") == "yes"
 	details := audit.AuditDetails{Office: office, Auditor: auditor, Scope: scope, PermissionRef: permission, Created: now, KeepForever: keep}
 	if !keep {
-		details.RetainUntil = now.Add(30 * 24 * time.Hour)
+		details.RetainUntil = now.Add(audit.DefaultRetention)
 	}
 	store, err := audit.OpenStore(s.dataPath, s.passphrase, details)
 	if err != nil {
 		s.render(w, s.makeView("Could not create encrypted audit storage."))
 		return
 	}
+	if keep {
+		if err := s.retention.Cancel(s.dataPath); err != nil {
+			_ = store.DeleteNow()
+			s.render(w, s.makeView("Could not remove an old automatic cleanup task."))
+			return
+		}
+	} else if err := s.retention.Schedule(s.dataPath, details.RetainUntil); err != nil {
+		_ = store.DeleteNow()
+		s.render(w, s.makeView("Could not schedule automatic deletion. Choose owner-controlled retention or resolve the host scheduler issue before starting."))
+		return
+	}
 	listener, err := audit.StartListener(ip)
 	if err != nil {
+		_ = s.retention.Cancel(s.dataPath)
 		_ = store.DeleteNow()
 		s.render(w, s.makeView("Could not open the selected interface listener: "+err.Error()))
 		return
@@ -381,9 +432,29 @@ func (s *Server) keep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keep := r.FormValue("value") == "keep"
+	old := s.store.Details()
+	if keep {
+		if err := s.retention.Cancel(s.dataPath); err != nil {
+			s.render(w, s.makeView("Could not remove the automatic cleanup task; the retention choice was not changed."))
+			return
+		}
+	}
 	if err := s.store.SetKeepForever(keep); err != nil {
+		if !old.KeepForever && keep {
+			_ = s.retention.Schedule(s.dataPath, old.RetainUntil)
+		}
 		s.render(w, s.makeView("Could not save the retention choice."))
 		return
+	}
+	if !keep {
+		details := s.store.Details()
+		if err := s.retention.Schedule(s.dataPath, details.RetainUntil); err != nil {
+			if old.KeepForever {
+				_ = s.store.SetKeepForever(true)
+			}
+			s.render(w, s.makeView("Could not schedule automatic deletion; the previous retention choice was restored."))
+			return
+		}
 	}
 	message := "Results will be deleted after 30 days."
 	if keep {
@@ -404,8 +475,12 @@ func (s *Server) delete(w http.ResponseWriter) {
 		}
 		s.store = nil
 	}
+	if err := s.retention.Cancel(s.dataPath); err != nil {
+		s.cleanupError = "Encrypted results are deleted, but their empty OS cleanup task could not be removed."
+	} else {
+		s.cleanupError = ""
+	}
 	s.expired = false
-	s.cleanupError = ""
 	s.render(w, s.makeView("Encrypted audit data deleted now."))
 }
 

@@ -15,8 +15,23 @@ import (
 	"github.com/ashrexon/chaukas/internal/audit"
 )
 
+type testRetention struct {
+	schedules int
+	cancels   int
+	path      string
+	deadline  time.Time
+	err       error
+}
+
+func (m *testRetention) Schedule(path string, deadline time.Time) error {
+	m.schedules++
+	m.path, m.deadline = path, deadline
+	return m.err
+}
+func (m *testRetention) Cancel(string) error { m.cancels++; return m.err }
+
 func TestLoopbackHostOriginAndCSRF(t *testing.T) {
-	server, address, err := Start(Config{DataPath: t.TempDir() + "/audit.enc", Passphrase: "fake-training-passphrase", Open: false})
+	server, address, err := Start(Config{DataPath: t.TempDir() + "/audit.enc", Passphrase: "fake-training-passphrase", Open: false, Retention: &testRetention{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +109,7 @@ func TestHostileResultTextIsEscaped(t *testing.T) {
 }
 
 func TestAuditPDFRequiresLocalSessionAndIsEncrypted(t *testing.T) {
-	server, address, err := Start(Config{DataPath: filepath.Join(t.TempDir(), "audit.enc"), Passphrase: "fake-training-password", Open: false})
+	server, address, err := Start(Config{DataPath: filepath.Join(t.TempDir(), "audit.enc"), Passphrase: "fake-training-password", Open: false, Retention: &testRetention{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +134,9 @@ func TestAuditPDFRequiresLocalSessionAndIsEncrypted(t *testing.T) {
 	if err := store.Append(audit.Pending{ID: "0123456789abcdef", Result: result, Received: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	server.mu.Lock()
 	server.store = store
+	server.mu.Unlock()
 	response, err = http.Get(address)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +164,8 @@ func TestPermissionFormOpensOnlySelectedInterface(t *testing.T) {
 	if len(list) == 0 {
 		t.Skip("no up non-loopback address for hub integration test")
 	}
-	server, address, err := Start(Config{DataPath: filepath.Join(t.TempDir(), "audit.enc"), Passphrase: "fake-training-password", Open: false})
+	retention := &testRetention{}
+	server, address, err := Start(Config{DataPath: filepath.Join(t.TempDir(), "audit.enc"), Passphrase: "fake-training-password", Open: false, Retention: retention})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,10 +196,28 @@ func TestPermissionFormOpensOnlySelectedInterface(t *testing.T) {
 		}
 		return result
 	}
+	postAction := func(path, value string) *http.Response {
+		form := url.Values{"csrf": {string(match[1])}}
+		if value != "" {
+			form.Set("value", value)
+		}
+		request, _ := http.NewRequest(http.MethodPost, address+path, strings.NewReader(form.Encode()))
+		request.Header.Set("Origin", server.origin)
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.AddCookie(cookie)
+		result, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 	response = post("")
 	response.Body.Close()
 	if server.listener != nil {
 		t.Fatal("listener opened without owner confirmation")
+	}
+	if retention.schedules != 0 {
+		t.Fatal("automatic deletion was scheduled before owner confirmation")
 	}
 	response = post("yes")
 	body, _ = io.ReadAll(response.Body)
@@ -192,13 +228,31 @@ func TestPermissionFormOpensOnlySelectedInterface(t *testing.T) {
 	if !strings.Contains(string(body), "listener is open only on the selected address") {
 		t.Fatal("hub did not confirm exact-scope listener startup")
 	}
+	if retention.schedules != 1 || retention.path != server.dataPath || retention.deadline.Before(time.Now().Add(29*24*time.Hour)) {
+		t.Fatalf("default cleanup was not scheduled for the encrypted audit: %+v", retention)
+	}
 	bound, _, err := net.SplitHostPort(server.listener.Address)
 	if err != nil || bound != list[0].Address {
 		t.Fatalf("TLS listener bound to %q, want %s", server.listener.Address, list[0].Address)
 	}
-	listener := server.listener
-	server.listener = nil
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
+	response = postAction("end", "")
+	response.Body.Close()
+	if server.listener != nil {
+		t.Fatal("End audit left its selected-interface listener open")
+	}
+	response = postAction("keep", "keep")
+	response.Body.Close()
+	if retention.cancels != 1 || !server.store.Details().KeepForever {
+		t.Fatal("keep choice did not cancel expiry and persist")
+	}
+	response = postAction("keep", "expire")
+	response.Body.Close()
+	if retention.schedules != 2 || server.store.Details().KeepForever || server.store.Details().RetainUntil.Before(time.Now().Add(29*24*time.Hour)) {
+		t.Fatal("returning to expiry did not schedule a fresh 30-day window")
+	}
+	response = postAction("delete", "")
+	response.Body.Close()
+	if server.store != nil || server.listener != nil || retention.cancels != 2 {
+		t.Fatal("Delete now left audit state, listener, or retention task")
 	}
 }

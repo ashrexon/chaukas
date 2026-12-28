@@ -110,6 +110,16 @@ if not sent_invite or not sent_consent or not os.WIFEXITED(status) or os.WEXITST
 PY
 }
 
+socket_snapshot() {
+  docker exec -i "$1" /bin/sh <<'SH'
+for table in /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6; do
+  if [ -r "$table" ]; then
+    awk -v table="$table" 'NR > 1 && (table ~ /udp/ || $4 == "0A") { print table, $0 }' "$table"
+  fi
+done
+SH
+}
+
 for index in "${!images[@]}"; do
   image="${images[$index]}"
   container_name="chaukas-m2-$PPID-$index"
@@ -120,7 +130,7 @@ for index in "${!images[@]}"; do
   docker cp "$test_dir/chaukas-agent" "$container_name:/chaukas-agent" >/dev/null
   docker start "$container_name" >/dev/null
   before_diff="$(docker diff "$container_name")"
-  before_listeners="$(docker exec "$container_name" /bin/sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep " 0A "' || true)"
+  before_listeners="$(socket_snapshot "$container_name")"
   run_agent_with_pty "$container_name" "${invites[$index]}"
   state="$(docker inspect --format='{{.State.Status}}' "$container_name")"
   after_diff="$(docker diff "$container_name")"
@@ -132,9 +142,9 @@ for index in "${!images[@]}"; do
     printf 'Agent process remained in the client container.\n' >&2
     exit 1
   fi
-  after_listeners="$(docker exec "$container_name" /bin/sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep " 0A "' || true)"
+  after_listeners="$(socket_snapshot "$container_name")"
   if [[ "$before_listeners" != "$after_listeners" ]]; then
-    printf 'Agent changed the client TCP listener set.\n' >&2
+    printf 'Agent changed the client TCP or UDP listener set.\n' >&2
     printf 'Before:\n%s\nAfter:\n%s\n' "$before_listeners" "$after_listeners" >&2
     exit 1
   fi
@@ -143,7 +153,7 @@ for index in "${!images[@]}"; do
     diff -u <(printf '%s\n' "$before_diff") <(printf '%s\n' "$after_diff") || true
     exit 1
   fi
-  printf 'Agent process exited; container state=%s; no new client TCP listener; no additional filesystem changes.\n' "$state"
+  printf 'Agent process exited; container state=%s; no new client TCP/UDP listener; no additional filesystem changes.\n' "$state"
   docker rm -f "$container_name" >/dev/null
 done
 
