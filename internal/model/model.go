@@ -19,6 +19,13 @@ const (
 	NotApplicable Answer = "not_applicable"
 )
 
+type CheckupMode string
+
+const (
+	QuickCheck CheckupMode = "quick"
+	FullCheck  CheckupMode = "full"
+)
+
 type Evidence struct {
 	Date      string `json:"date,omitempty"`
 	Image     []byte `json:"image,omitempty"`
@@ -34,13 +41,14 @@ type Response struct {
 }
 
 type Assessment struct {
-	SchemaVersion int        `json:"schema_version"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	Language      Language   `json:"language"`
-	OfficeName    string     `json:"office_name"`
-	AssessmentDay string     `json:"assessment_day"`
-	Responses     []Response `json:"responses"`
+	SchemaVersion int         `json:"schema_version"`
+	Mode          CheckupMode `json:"mode,omitempty"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	Language      Language    `json:"language"`
+	OfficeName    string      `json:"office_name"`
+	AssessmentDay string      `json:"assessment_day"`
+	Responses     []Response  `json:"responses"`
 }
 
 type Outcome string

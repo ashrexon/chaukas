@@ -1,6 +1,10 @@
 package questionnaire
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/ashrexon/chaukas/internal/model"
+)
 
 func TestCatalogHasAll45ControlsInSourceOrder(t *testing.T) {
 	expected := []string{
@@ -35,5 +39,34 @@ func TestAllReturnsIndependentSlice(t *testing.T) {
 	copyOfQuestions[0].English = "changed"
 	if All()[0].English == "changed" {
 		t.Fatal("caller modified the question catalog")
+	}
+}
+
+func TestQuickCheckHas15UniqueMappedQuestionsAnd30Uncovered(t *testing.T) {
+	quick := ForMode(model.QuickCheck)
+	if len(quick) != 15 {
+		t.Fatalf("quick check has %d questions, want 15", len(quick))
+	}
+	seen := make(map[string]bool, len(quick))
+	for _, question := range quick {
+		if seen[question.ID] {
+			t.Errorf("duplicate quick control %s", question.ID)
+		}
+		seen[question.ID] = true
+		if _, ok := ByID(question.ID); !ok {
+			t.Errorf("quick control %s is not in the source map", question.ID)
+		}
+	}
+	uncovered := Uncovered(model.QuickCheck)
+	if len(uncovered) != 30 {
+		t.Fatalf("quick check leaves %d controls uncovered, want 30", len(uncovered))
+	}
+	for _, question := range uncovered {
+		if seen[question.ID] {
+			t.Errorf("quick control %s is also listed as uncovered", question.ID)
+		}
+	}
+	if len(ForMode(model.FullCheck)) != 45 || len(Uncovered(model.FullCheck)) != 0 {
+		t.Fatal("full check does not cover exactly all 45 mapped recommendations")
 	}
 }

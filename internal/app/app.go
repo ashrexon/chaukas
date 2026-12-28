@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/ashrexon/chaukas/internal/questionnaire"
 	"github.com/ashrexon/chaukas/internal/report"
 	"github.com/ashrexon/chaukas/internal/securestore"
+	"github.com/ashrexon/chaukas/internal/web"
 )
 
 type PasswordPrompt func(confirm bool) (string, error)
@@ -29,14 +31,19 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, passwordPromp
 		writeUsage(stdout)
 		return nil
 	}
-	if passwordPrompt == nil {
-		return errors.New("hidden passphrase prompt is unavailable")
-	}
 	switch args[0] {
 	case "run":
+		if passwordPrompt == nil {
+			return errors.New("hidden passphrase prompt is unavailable")
+		}
 		return runCheckup(args[1:], stdin, stdout, stderr, passwordPrompt)
 	case "report":
+		if passwordPrompt == nil {
+			return errors.New("hidden passphrase prompt is unavailable")
+		}
 		return exportReport(args[1:], stdout, passwordPrompt)
+	case "web":
+		return runWeb(args[1:], stdout, stderr)
 	default:
 		writeUsage(stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -48,8 +55,44 @@ func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  chaukas run [--lang en|hi] [--data PATH] [--pdf PATH]")
 	fmt.Fprintln(w, "  chaukas report [--data PATH] [--out PATH]")
+	fmt.Fprintln(w, "  chaukas web [--data PATH] [--no-open]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "The first version asks questions only. It does not scan a network or inspect computers.")
+}
+
+func runWeb(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("web", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataFlag := flags.String("data", "", "encrypted checkup file path")
+	noOpen := flags.Bool("no-open", false, "do not open a browser automatically")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("web does not accept positional arguments")
+	}
+	dataPath := *dataFlag
+	if *dataFlag == "" {
+		var err error
+		dataPath, err = defaultDataPath("browser-checkup.enc")
+		if err != nil {
+			return err
+		}
+	}
+	dataPath = filepath.Clean(dataPath)
+	server, address, err := web.Start(web.Config{DataPath: dataPath, Open: !*noOpen})
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	fmt.Fprintf(stdout, "Chaukas is open at %s\n", address)
+	fmt.Fprintf(stdout, "Encrypted checkup file: %s\n", dataPath)
+	fmt.Fprintln(stdout, "Press Ctrl+C to close Chaukas.")
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	<-interrupt
+	return nil
 }
 
 func runCheckup(args []string, stdin io.Reader, stdout, stderr io.Writer, passwordPrompt PasswordPrompt) error {
@@ -125,6 +168,7 @@ func runCheckup(args []string, stdin io.Reader, stdout, stderr io.Writer, passwo
 	}
 	assessment := model.Assessment{
 		SchemaVersion: 1,
+		Mode:          model.FullCheck,
 		CreatedAt:     time.Now().UTC(),
 		UpdatedAt:     time.Now().UTC(),
 		Language:      language,
@@ -216,28 +260,38 @@ func paths(data, pdf, defaultData, defaultPDF string) (string, string, error) {
 	if data != "" && pdf != "" && samePath(data, pdf) {
 		return "", "", errors.New("data and PDF report must use different paths")
 	}
-	if data == "" || pdf == "" {
-		configDir, err := os.UserConfigDir()
+	if data == "" {
+		var err error
+		data, err = defaultDataPath(defaultData)
 		if err != nil {
-			return "", "", fmt.Errorf("find private app data directory: %w", err)
-		}
-		appDir := filepath.Join(configDir, "Chaukas")
-		if err := os.MkdirAll(appDir, 0o700); err != nil {
 			return "", "", err
 		}
-		if runtime.GOOS != "windows" {
-			if err := os.Chmod(appDir, 0o700); err != nil {
-				return "", "", err
-			}
-		}
-		if data == "" {
-			data = filepath.Join(appDir, defaultData)
-		}
-		if pdf == "" {
-			pdf = filepath.Join(appDir, defaultPDF)
+	}
+	if pdf == "" {
+		var err error
+		pdf, err = defaultDataPath(defaultPDF)
+		if err != nil {
+			return "", "", err
 		}
 	}
 	return filepath.Clean(data), filepath.Clean(pdf), nil
+}
+
+func defaultDataPath(name string) (string, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("find private app data directory: %w", err)
+	}
+	appDir := filepath.Join(configDir, "Chaukas")
+	if err := os.MkdirAll(appDir, 0o700); err != nil {
+		return "", err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(appDir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(appDir, name), nil
 }
 
 func samePath(a, b string) bool {
@@ -355,7 +409,14 @@ func validateLabel(value string, maxRunes int, name string) error {
 }
 
 func validateAssessment(assessment model.Assessment) error {
-	questions := questionnaire.All()
+	mode := assessment.Mode
+	if mode == "" {
+		mode = model.FullCheck
+	}
+	if mode != model.QuickCheck && mode != model.FullCheck {
+		return errors.New("checkup has an unsupported mode")
+	}
+	questions := questionnaire.ForMode(mode)
 	if assessment.SchemaVersion != 1 || (assessment.Language != model.English && assessment.Language != model.Hindi) || len(assessment.Responses) != len(questions) {
 		return errors.New("checkup has an unsupported version or incomplete questionnaire")
 	}

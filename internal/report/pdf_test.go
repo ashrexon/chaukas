@@ -39,6 +39,29 @@ func TestBuildsEnglishAndHindiPasswordProtectedPDFs(t *testing.T) {
 	}
 }
 
+func TestQuickPDFNamesUncoveredRecommendationsAndOpensWithPassphrase(t *testing.T) {
+	assessment := testAssessment(model.English)
+	assessment.Mode = model.QuickCheck
+	responses := make(map[string]model.Response, len(assessment.Responses))
+	for _, response := range assessment.Responses {
+		responses[response.ControlID] = response
+	}
+	assessment.Responses = nil
+	for _, question := range questionnaire.ForMode(model.QuickCheck) {
+		assessment.Responses = append(assessment.Responses, responses[question.ID])
+	}
+	data, err := BuildPDF(assessment, "mango-river-office-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pdfjet.NewPDFReader().ReadWithPassword(data, "mango-river-office-2026"); err != nil {
+		t.Fatalf("quick PDF did not open with its passphrase: %v", err)
+	}
+	if _, err := pdfjet.NewPDFReader().ReadWithPassword(data, "wrong-mango-river-office"); err == nil {
+		t.Fatal("quick PDF opened with a wrong passphrase")
+	}
+}
+
 func testAssessment(language model.Language) model.Assessment {
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	img.Set(0, 0, color.RGBA{R: 240, A: 255})

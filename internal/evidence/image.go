@@ -49,8 +49,23 @@ func LoadImage(path string, alreadyStored int64) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
+	return DecodeImage(data, alreadyStored)
+}
+
+// DecodeImage validates image bytes supplied directly by the owner. Callers
+// must only pass bytes selected by the owner, never search local files.
+func DecodeImage(data []byte, alreadyStored int64) (Image, error) {
+	if alreadyStored < 0 || alreadyStored > MaxTotalBytes {
+		return Image{}, errors.New("existing evidence is larger than the allowed total")
+	}
 	if len(data) > MaxImageBytes {
 		return Image{}, fmt.Errorf("image is larger than %d MiB", MaxImageBytes>>20)
+	}
+	if len(data) == 0 {
+		return Image{}, errors.New("image must not be empty")
+	}
+	if alreadyStored+int64(len(data)) > MaxTotalBytes {
+		return Image{}, fmt.Errorf("all attached images together must be no larger than %d MiB", MaxTotalBytes>>20)
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "png" && format != "jpeg") {

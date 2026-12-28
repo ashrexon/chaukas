@@ -43,7 +43,12 @@ func WritePDF(path string, assessment model.Assessment, passphrase string) error
 }
 
 func BuildPDF(assessment model.Assessment, passphrase string) ([]byte, error) {
-	if len(assessment.Responses) != len(questionnaire.All()) {
+	mode := assessment.Mode
+	if mode == "" {
+		mode = model.FullCheck
+	}
+	questions := questionnaire.ForMode(mode)
+	if len(assessment.Responses) != len(questions) {
 		return nil, errors.New("cannot make a report from an incomplete questionnaire")
 	}
 	var out bytes.Buffer
@@ -81,6 +86,11 @@ func BuildPDF(assessment model.Assessment, passphrase string) ([]byte, error) {
 		text(assessment.Language, "Office: ", "कार्यालय: ") + assessment.OfficeName,
 		text(assessment.Language, "Checkup date: ", "जाँच की तारीख: ") + assessment.AssessmentDay,
 		"",
+	}
+	if mode == model.QuickCheck {
+		cover = append(cover, text(assessment.Language,
+			"Quick checkup: 15 of 45 recommendations were asked. The remaining 30 are listed in this report as not covered, not passed.",
+			"त्वरित जाँच: 45 में से 15 सुझाव पूछे गए। बाकी 30 सुझाव इस रिपोर्ट में शामिल नहीं किए गए बताए गए हैं, पास नहीं।"))
 	}
 	for i, line := range cover {
 		font := latin
@@ -127,7 +137,47 @@ func BuildPDF(assessment model.Assessment, passphrase string) ([]byte, error) {
 	for _, response := range assessment.Responses {
 		responses[response.ControlID] = response
 	}
-	for _, question := range questionnaire.All() {
+	if mode == model.QuickCheck {
+		page = pdfjet.NewPage(doc, letter.Portrait())
+		y = pageTop
+		heading := text(assessment.Language, "Not covered by the quick checkup", "त्वरित जाँच में शामिल नहीं")
+		font := latin
+		if assessment.Language == model.Hindi {
+			font = devanagari
+		}
+		if end, err := drawText(page, font, latin, assessment.Language, heading, pageLeft, y, pageWidth, 15); err != nil {
+			return nil, err
+		} else {
+			y = end + 12
+		}
+		uncovered := questionnaire.Uncovered(mode)
+		for index, question := range uncovered {
+			questionText := question.English
+			if assessment.Language == model.Hindi {
+				questionText = question.Hindi
+			}
+			line := question.ID + " — " + questionText
+			font := latin
+			if assessment.Language == model.Hindi {
+				font = devanagari
+			}
+			end, err := drawText(page, font, latin, assessment.Language, line, pageLeft, y, pageWidth, 8.5)
+			if err != nil {
+				return nil, err
+			}
+			y = end + 7
+			if y > pageBottom-28 && index < len(uncovered)-1 {
+				page = pdfjet.NewPage(doc, letter.Portrait())
+				y = pageTop
+				if _, err := drawText(page, font, latin, assessment.Language, heading, pageLeft, y, pageWidth, 15); err != nil {
+					return nil, err
+				}
+				y += 28
+			}
+		}
+	}
+
+	for _, question := range questions {
 		response, ok := responses[question.ID]
 		if !ok {
 			return nil, fmt.Errorf("report is missing control %s", question.ID)

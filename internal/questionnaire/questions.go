@@ -1,5 +1,7 @@
 package questionnaire
 
+import "github.com/ashrexon/chaukas/internal/model"
+
 type Question struct {
 	ID        string
 	English   string
@@ -55,6 +57,11 @@ var questions = []Question{
 	{ID: "VAA.2", English: "Do you repeat security-risk reviews and shape them around the office's actual work?", Hindi: "क्या आप सुरक्षा जोखिम की समीक्षा दोहराते और उसे कार्यालय के असली काम के अनुसार करते हैं?", Important: true},
 }
 
+var quickIDs = []string{
+	"EAM.1", "NES.1", "NES.2", "EMS.1", "SC.2", "PM.1", "IM.1", "LM.1",
+	"DPBP.1", "DPBP.2", "RPP.1", "RPP.2", "RPP.3", "ACIM.2", "ACIM.3",
+}
+
 func All() []Question {
 	copyOfQuestions := make([]Question, len(questions))
 	copy(copyOfQuestions, questions)
@@ -68,4 +75,35 @@ func ByID(id string) (Question, bool) {
 		}
 	}
 	return Question{}, false
+}
+
+func ForMode(mode model.CheckupMode) []Question {
+	if mode != model.QuickCheck {
+		return All()
+	}
+	selected := make([]Question, 0, len(quickIDs))
+	for _, id := range quickIDs {
+		question, ok := ByID(id)
+		if ok {
+			selected = append(selected, question)
+		}
+	}
+	return selected
+}
+
+func Uncovered(mode model.CheckupMode) []Question {
+	if mode != model.QuickCheck {
+		return nil
+	}
+	selected := make(map[string]bool, len(quickIDs))
+	for _, id := range quickIDs {
+		selected[id] = true
+	}
+	var uncovered []Question
+	for _, question := range questions {
+		if !selected[question.ID] {
+			uncovered = append(uncovered, question)
+		}
+	}
+	return uncovered
 }
