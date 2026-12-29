@@ -18,11 +18,11 @@ func scheduledTaskName(userID, absolutePath string) string {
 }
 
 func expiryPowerShell(dataPath, taskName, markerPath string) string {
-	return "$ErrorActionPreference='Stop'; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(dataPath) + ")); if ([IO.File]::Exists($p)) { [IO.File]::Delete($p) }; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }; $n=" + psEncodedLiteral(taskName) + "; $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " $taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($taskPath,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }"
+	return "$ErrorActionPreference='Stop'; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(dataPath) + ")); if ([IO.File]::Exists($p)) { [IO.File]::Delete($p) }; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }; $n=" + psEncodedLiteral(taskName) + "; $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " $taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($n,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }"
 }
 
 func cancelTaskPowerShell(taskName, markerPath string) string {
-	return "$ErrorActionPreference='Stop'; $n=" + psEncodedLiteral(taskName) + "; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " $taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($taskPath,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }; if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }"
+	return "$ErrorActionPreference='Stop'; $n=" + psEncodedLiteral(taskName) + "; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " $taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($n,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }; if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }"
 }
 
 func psEncodedLiteral(value string) string {

@@ -67,7 +67,7 @@ func TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker(t *t
 	}
 	marker := `C:\Users\Sample\AppData\Chaukas\retention\job.scheduled`
 	script := cancelTaskPowerShell(first, marker)
-	if !strings.Contains(script, "$taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($taskPath,0)") || !strings.Contains(script, "[IO.File]::Exists($m)") {
+	if !strings.Contains(script, "$taskPath='\\'+$n; try { $null=$root.GetTask($taskPath); $root.DeleteTask($n,0)") || !strings.Contains(script, "[IO.File]::Exists($m)") {
 		t.Fatal("cancellation does not check/delete the exact task independently of its marker")
 	}
 	if strings.Contains(script, "if ([IO.File]::Exists($m)) { $svc") {

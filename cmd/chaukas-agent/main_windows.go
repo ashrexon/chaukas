@@ -34,9 +34,11 @@ func main() {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	consoleInput, err := windowsagent.OpenConsoleInput()
+	if err != nil {
 		fail("A terminal is required so the invite and consent are handled by a person.")
 	}
+	defer consoleInput.Close()
 
 	privilege := "normal user"
 	if windowsagent.IsElevated() {
@@ -52,7 +54,7 @@ func main() {
 		fmt.Println("Checks that require an elevated Administrator run will be marked could_not_check, never passed.")
 	}
 
-	code, err := hiddenInvite()
+	code, err := hiddenInvite(consoleInput)
 	if err != nil {
 		fail(err.Error())
 	}
@@ -66,7 +68,7 @@ func main() {
 	}
 	fmt.Println("Hub certificate verified against the fingerprint in the invitation.")
 	fmt.Print("Do you approve these read-only checks and sending the result to this hub? Type yes: ")
-	line, err := bufio.NewReader(io.LimitReader(os.Stdin, 64)).ReadString('\n')
+	line, err := bufio.NewReader(io.LimitReader(consoleInput, 64)).ReadString('\n')
 	if err != nil || strings.TrimSpace(strings.ToLower(line)) != "yes" {
 		fail("No checks were run; consent was not given.")
 	}
@@ -81,9 +83,9 @@ func main() {
 	fmt.Println("The bounded result was sent once. The owner must confirm this PC name before it counts.")
 }
 
-func hiddenInvite() (string, error) {
+func hiddenInvite(input *os.File) (string, error) {
 	fmt.Fprint(os.Stderr, "Paste the invite code (hidden input): ")
-	value, err := term.ReadPassword(int(os.Stdin.Fd()))
+	value, err := term.ReadPassword(int(input.Fd()))
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", err

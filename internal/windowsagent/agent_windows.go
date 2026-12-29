@@ -50,6 +50,18 @@ func PrepareProcess() error {
 	return nil
 }
 
+func OpenConsoleInput() (*os.File, error) {
+	name, err := windows.UTF16PtrFromString("CONIN$")
+	if err != nil {
+		return nil, errors.New("could not identify the attached Windows console input")
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return nil, errors.New("an attached Windows console is required for hidden invite input")
+	}
+	return os.NewFile(uintptr(handle), "CONIN$"), nil
+}
+
 func IsElevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
 func Collect(ctx context.Context, now time.Time) audit.Result {

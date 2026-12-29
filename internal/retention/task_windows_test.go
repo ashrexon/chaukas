@@ -38,7 +38,7 @@ func TestWindowsThirtyDayTaskDeletesWhenTriggered(t *testing.T) {
 	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
 	data, err := query.CombinedOutput()
 	text := decodeTaskXML(data)
-	if err != nil || !strings.Contains(text, "StartWhenAvailable>true") || !strings.Contains(text, "Interval>P1D") || !strings.Contains(text, deadline.Format(time.RFC3339)) {
+	if err != nil || !strings.Contains(text, "StartWhenAvailable>true") || !strings.Contains(text, "Interval>P1D") || !strings.Contains(text, deadline.Format("2006-01-02T15:04:05")) {
 		t.Fatalf("registered task did not preserve its 30-day deadline, indefinite missed-run schedule, and missed-run setting: %v (decoded XML: %q)", err, text)
 	}
 	trigger := exec.Command(schtasks, "/Run", "/TN", name)

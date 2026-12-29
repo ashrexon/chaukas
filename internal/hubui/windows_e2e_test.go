@@ -117,13 +117,9 @@ func allowLocalHubTraffic(t *testing.T, address string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	name := "Chaukas-Windows-E2E-" + port
 	netsh := filepath.Join(systemDir, "netsh.exe")
-	args := []string{"advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow", "protocol=TCP", "localip=" + host, "localport=" + port, "remoteip=" + host, "program=" + executable, "profile=any"}
+	args := []string{"advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow", "protocol=TCP", "localip=" + host, "localport=" + port, "remoteip=" + host, "profile=any"}
 	if output, err := exec.Command(netsh, args...).CombinedOutput(); err != nil {
 		t.Fatalf("could not add temporary local Windows CI firewall rule: %v (%s)", err, strings.TrimSpace(string(output)))
 	}
