@@ -12,7 +12,7 @@ Updated: 2026-12-29
 - Added up to three plain-language next steps, encrypted local save/resume, and encrypted PDF download.
 - Added browser checks for the loopback listener, Host/Origin/CSRF rejection, secure session cookie attributes, escaped office text, CSP, and security headers.
 - Captured 67 real browser screens in English and 67 in Hindi using fake “Sample Office” answers. The screenshots cover setup, each question in both modes, expanded proof controls, saved/resume, and quick/full result. They are under `screenshots/`.
-- Updated the plan, threat model, security policy, README, and LEARN guide for the completed approved M2 scope. Network discovery and the Windows agent remain gated.
+- M2 completed the approved permission-gated hub and Linux agent scope. M3 adds the approved Windows agent and native Windows CI. Network discovery remains gated.
 
 ## Milestone 1 verification
 
@@ -29,18 +29,69 @@ Updated: 2026-12-29
 
 ## Not started / intentionally gated
 
-- Windows agent, network discovery, comparison/report integration, installers, and GitHub Actions remain out of scope/not started. No discovery or Windows-agent test was run.
+- Network discovery, comparison/report integration, installers, and release artifacts remain gated. No network discovery was started.
 - No GitHub push has happened. Changes are committed locally only.
 - The Linux agent performs its fixed local checks only; it does not attack a computer or scan the network.
 
 ## Known verification limits
 
-- Native Windows execution cannot be established from this Linux environment; only a Windows cross-build can be checked.
+- Native Windows execution cannot be established directly from this Linux environment; M3's GitHub Actions Windows run is required for native runtime evidence.
 - No real office owner timed the quick checkup, so the under-10-minute target is not a measured claim.
 - Owner answers and selected evidence are not independently verified.
 - Hindi wording has not had an independent native-reader review.
 - Hindi PDF text extraction and screen-reader behavior remain unverified.
 - The local browser servers use plain HTTP on loopback and cannot protect against a hostile local process or compromised browser.
+
+## Milestone 3
+
+- Added a Windows amd64 one-run agent with the shared TLS-pinned enrollment client and OS-specific 12-check catalog. It accepts no arguments, requires a terminal, hides the invite, asks for consent, and stops at ten minutes.
+- Implemented local Windows API/registry checks for update metadata, support status, antivirus, firewall, BitLocker, local accounts/admin membership, password/lock policy, RDP, shares, Run/RunOnce, software review names, and Wi-Fi authentication type. Names, SSID, and keys are not submitted.
+- Support status uses a Microsoft lifecycle table reviewed on 2026-12-29; it returns `could_not_check` when the table is over 90 days old or for unknown editions/releases. Windows 10 22H2 notes standard servicing end and leaves ESU enrollment unknown.
+- Normal-user runs report administrator-only checks as `could_not_check`. PowerShell is fixed, bounded, offline, and launched by a trusted absolute System32 path; process DLL lookup is restricted to System32.
+- Fixed the Windows cleanup task to catch up after a missed deadline, made cancellation independent of a marker file, and made Keep state explicit in the UI.
+- Added attacker-review regression tests for spoofed system-root selection, missed deadlines, markerless cancellation, bidi hostname controls, and exact Task Scheduler root-path quoting.
+- Added a native Windows process test that runs the built agent in a pseudo-terminal, proves the invite stays hidden, verifies a single upload, checks no listener under the agent PID, waits for process exit, and confirms its working directory stays empty.
+- Added Windows native CI for the hub, agent process, full audit, Task Scheduler, administrator execution, and a temporary normal user. CI link: pending first run. Tested source commit: to be recorded after CI.
+
+### M2 threat evidence table
+
+| Threat | Exact test name(s) | Real result |
+|---|---|---|
+| Fake hub | `TestPinnedClientDoesNotSendSecretToFakeHub` | PASS, local Linux race suite |
+| Reused code | `TestInviteExpiresAndCanBeConsumedOnce`, `TestSessionTokenExpiresAndCannotReplay` | PASS, local Linux race suite |
+| Expired code | `TestInviteExpiresAndCanBeConsumedOnce` | PASS, local Linux race suite |
+| Two agents race for one code | `TestTwoAgentsRacingConsumeOnlyOneInvite` | PASS, local Linux race suite; exactly one consumer accepted |
+| Tampered result/ciphertext | `TestResultStrictValidationAndLimits`, `TestStoreRejectsTamperedCiphertextAndDeletesNow` | PASS, local Linux race suite |
+| Oversized result | `TestResultStrictValidationAndLimits` | PASS, local Linux race suite |
+| Script text in hostname | `TestHostileResultTextIsEscaped`, `TestResultRejectsBidirectionalHostnameControls` | PASS, local Linux race suite; hostile script is escaped and bidi controls are rejected |
+| Hub crash mid-audit/upload | `TestHubCrashDuringResultUploadLeavesNoPendingResult`, `TestHubCrashAfterPinButBeforeSecretSendsNothing`, `TestSelectedInterfaceTLSAndHubCrash` | PASS, local Linux race suite |
+| Results deleted | `TestEncryptedStoreDeleteAndRetention`, `TestOpeningHubAfterDeadlineRemovesExpiredEncryptedFile` | PASS, local Linux race suite |
+| Windows missed deadline and scheduled-task cleanup | `TestWindowsMissedDeadlineDeletesWhenSchedulerResumes`, `TestWindowsThirtyDayTaskDeletesWhenTriggered`, `TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing` | Windows test binaries compile; native run pending CI |
+| Windows agent join/result and full audit | `TestWindowsAgentRunsPinnedFullAuditAgainstFakeHub`, `TestWindowsFullAuditThroughPermissionGatedHub` | Windows test binaries compile; native run pending CI |
+| Windows process exits once with no listener/state | `TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener` | Windows test binary compiles; native run pending CI |
+| Normal user privilege is accurate | `TestWindowsAgentPrivilegeMatchesCurrentToken` | Windows test binary compiles; native run pending CI |
+| Offline Windows release lifecycle is bounded | `TestSupportedVersionUsesDatedOfflineLifecycleCatalog` | Windows test binary compiles; native run pending CI |
+
+### Attacker review findings
+
+| Severity | Finding | Fix and regression test |
+|---|---|---|
+| Medium | A Windows one-time trigger could be missed while the PC was off. | Indefinite daily repetition plus `StartWhenAvailable`; `TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent`, `TestWindowsMissedDeadlineDeletesWhenSchedulerResumes` |
+| Medium | Spoofed `SystemRoot` could redirect child executable selection. | Windows system-directory APIs and clean child environments; `TestPowerShellPathIgnoresSpoofedSystemRoot` |
+| Medium | A missing marker could prevent deletion of an existing scheduled task. | Resolve task identity from SID and exact data path, then cancel through COM; `TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker`, `TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing` |
+| Medium | Task Scheduler COM root path had two literal backslashes. | Emit the one-character root path; `TestRetentionPowerShellEmbedsBase64PathsAndExactRoot`, native deletion tests |
+| Medium | Task Scheduler could expand `%NAME%` in action arguments or working directory before PowerShell received an exact user path. | Encode data/marker paths as Base64 UTF-8 and use trusted System32 as working directory; `TestRetentionPowerShellEmbedsBase64PathsAndExactRoot`, native 30-day test uses `%COMSPEC%` in the fake filename |
+| Low | Bidi format characters could reorder a hostile hostname visually. | Reject control/format chars; `TestResultRejectsBidirectionalHostnameControls`, `TestHostileResultTextIsEscaped` |
+| Low | OWE and WPA3-Enterprise Wi-Fi values were labeled unknown. | Map the Windows enum values; `TestWiFiAuthenticationNamesCoverWindowsEnums` |
+
+### M3 local verification
+
+- `go test -count=1 ./...`: passed on Ubuntu 22.04.5 LTS with Go 1.27.5.
+- `go test -count=1 -race ./...`: passed on the same host.
+- `go vet ./...`: passed on the same host.
+- `GOOS=windows GOARCH=amd64 go build ./...`: passed.
+- Windows-only test binaries for `internal/windowsagent`, `internal/retention`, `internal/hubui`, and `cmd/chaukas-agent` cross-compiled successfully. They have not yet run on native Windows; CI is required before M3 is complete.
+- Workflow YAML parsed locally and the required Windows end-to-end setting is enabled.
 
 ## Milestone 2
 
@@ -53,7 +104,7 @@ Updated: 2026-12-29
 - Result checks that have no reliable supported local data source are explicitly could_not_check: release support status, effective firewall, disk encryption, desktop screen lock, and account last-use/unused status. A package metadata timestamp is not presented as proof that updates are installed.
 - Added isolated container integration test helper and script. The real agent ran as UID 1000 in Ubuntu 24.04.5, Debian 12, and Fedora 45 containers, plus root in a second Ubuntu container. Each reported 13 checks; all four results reached the fake hub. All agent processes exited, the TCP and UDP listener sets were unchanged from each container's baseline, and docker diff showed no client filesystem change beyond the executable copied into each test container. The script removed only its named containers and temporary internal network.
 
-## Milestone 2 verification
+## Milestone 2 verification (at the M2 checkpoint)
 
 - go test -race ./...: passed on Ubuntu 22.04.5 LTS with Go 1.27.5.
 - go vet ./...: passed on the same host.

@@ -3,8 +3,6 @@
 package retention
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ashrexon/chaukas/internal/securestore"
+	"golang.org/x/sys/windows"
 )
 
 type taskManager struct{}
@@ -37,27 +36,20 @@ func (taskManager) Schedule(dataPath string, deadline time.Time) error {
 	if err := os.MkdirAll(jobDir, 0o700); err != nil {
 		return err
 	}
-	sum := sha256.Sum256([]byte(absolute))
-	name := "ChaukasExpire_" + hex.EncodeToString(sum[:8])
-	taskFile := filepath.Join(jobDir, name+".xml")
-	markerFile := filepath.Join(jobDir, name+".scheduled")
-	powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	schtasks := filepath.Join(os.Getenv("SystemRoot"), "System32", "schtasks.exe")
-	if !filepath.IsAbs(powershell) || !filepath.IsAbs(schtasks) {
-		return errors.New("Windows Task Scheduler tools are unavailable")
-	}
-	for _, path := range []string{powershell, schtasks} {
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			return errors.New("Windows Task Scheduler tools are unavailable")
-		}
+	windowsDir, systemDir, powershell, schtasks, err := systemTools()
+	if err != nil {
+		return err
 	}
 	current, err := user.Current()
 	if err != nil || current.Uid == "" {
 		return errors.New("could not identify the current Windows user for retention")
 	}
+	name := scheduledTaskName(current.Uid, absolute)
+	taskFile := filepath.Join(jobDir, name+".xml")
+	markerFile := filepath.Join(jobDir, name+".scheduled")
 	command := powershell
 	arguments := "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command " + windowsQuoteArg(expiryPowerShell(absolute, name, markerFile))
-	data, err := scheduledTaskXML(current.Uid, command, arguments, jobDir, deadline)
+	data, err := scheduledTaskXML(current.Uid, command, arguments, systemDir, deadline)
 	if err != nil {
 		return err
 	}
@@ -73,7 +65,10 @@ func (taskManager) Schedule(dataPath string, deadline time.Time) error {
 	if err := securestore.WriteAtomic(markerFile, []byte(name), 0o600); err != nil {
 		return err
 	}
-	output, err := exec.Command(schtasks, "/Create", "/TN", name, "/XML", taskFile, "/F").CombinedOutput()
+	create := exec.Command(schtasks, "/Create", "/TN", name, "/XML", taskFile, "/F")
+	create.Dir = systemDir
+	create.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err := create.CombinedOutput()
 	if err != nil {
 		if !hadMarker {
 			_ = os.Remove(markerFile)
@@ -88,29 +83,51 @@ func (taskManager) Cancel(dataPath string) error {
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256([]byte(absolute))
-	name := "ChaukasExpire_" + hex.EncodeToString(sum[:8])
+	current, err := user.Current()
+	if err != nil || current.Uid == "" {
+		return errors.New("could not identify the current Windows user for retention")
+	}
+	name := scheduledTaskName(current.Uid, absolute)
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return err
 	}
 	jobDir := filepath.Join(configDir, "Chaukas", "retention")
 	markerFile := filepath.Join(jobDir, name+".scheduled")
-	if _, err := os.Lstat(markerFile); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	windowsDir, systemDir, powershell, _, err := systemTools()
+	if err != nil {
 		return err
 	}
-	schtasks := filepath.Join(os.Getenv("SystemRoot"), "System32", "schtasks.exe")
-	if !filepath.IsAbs(schtasks) {
-		return errors.New("Windows Task Scheduler tools are unavailable")
-	}
-	output, err := exec.Command(schtasks, "/Delete", "/TN", name, "/F").CombinedOutput()
+	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile)))
+	command.Dir = systemDir
+	command.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("could not cancel automatic result deletion: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
-	if err := os.Remove(markerFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	return nil
+}
+
+func systemTools() (windowsDir, systemDir, powershell, schtasks string, err error) {
+	windowsDir, err = windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return "", "", "", "", errors.New("could not locate the trusted Windows directory")
+	}
+	systemDir, err = windows.GetSystemDirectory()
+	if err != nil || !filepath.IsAbs(systemDir) || !filepath.IsAbs(windowsDir) {
+		return "", "", "", "", errors.New("Windows system directory is unavailable")
+	}
+	powershell = filepath.Join(systemDir, "WindowsPowerShell", "v1.0", "powershell.exe")
+	schtasks = filepath.Join(systemDir, "schtasks.exe")
+	for _, path := range []string{powershell, schtasks} {
+		info, statErr := os.Lstat(path)
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return "", "", "", "", errors.New("trusted Windows Task Scheduler tools are unavailable")
+		}
+	}
+	return windowsDir, systemDir, powershell, schtasks, nil
+}
+
+func safeSystemEnvironment(windowsDir, systemDir string) []string {
+	return []string{"SystemRoot=" + windowsDir, "windir=" + windowsDir, "PATH=" + systemDir}
 }

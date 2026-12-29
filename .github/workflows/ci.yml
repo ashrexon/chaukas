@@ -1,0 +1,107 @@
+name: Chaukas CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Run race-enabled tests
+        run: go test -count=1 -race ./...
+      - name: Vet packages
+        run: go vet ./...
+      - name: Build Linux hub and agent
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/chaukas" ./cmd/chaukas
+          go build -trimpath -o "$RUNNER_TEMP/chaukas-agent" ./cmd/chaukas-agent
+
+  windows:
+    runs-on: windows-2025
+    env:
+      CHAUKAS_REQUIRE_WINDOWS_E2E: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build Windows hub and one-run agent
+        shell: pwsh
+        run: |
+          go build -trimpath -o "$env:RUNNER_TEMP\chaukas.exe" ./cmd/chaukas
+          go build -trimpath -o "$env:RUNNER_TEMP\chaukas-agent.exe" ./cmd/chaukas-agent
+      - name: Run Windows hub, agent, audit, and retention tests as runner administrator
+        run: go test -count=1 -v ./...
+        env:
+          CHAUKAS_AGENT_EXE: ${{ runner.temp }}\chaukas-agent.exe
+      - name: Vet Windows packages
+        run: go vet ./...
+      - name: Run native Windows tests as a normal user and check cleanup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $username = 'chaukas_ci_normal'
+          $plainPassword = ([guid]::NewGuid().ToString('N') + 'aA1!')
+          $securePassword = ConvertTo-SecureString $plainPassword -AsPlainText -Force
+          $testRoot = Join-Path $env:RUNNER_TEMP 'chaukas-normal-user'
+          $stdoutDir = Join-Path $testRoot 'logs'
+          New-Item -ItemType Directory -Force -Path $stdoutDir | Out-Null
+          $createdUser = $false
+          try {
+            New-LocalUser -Name $username -Password $securePassword -PasswordNeverExpires -AccountNeverExpires | Out-Null
+            $createdUser = $true
+            $userNameForACL = "$env:COMPUTERNAME\$username"
+            & icacls.exe $testRoot /grant "${userNameForACL}:(OI)(CI)M" /T | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary normal user access to the test directory.' }
+            $agentExe = Join-Path $testRoot 'chaukas-agent.exe'
+            Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'chaukas-agent.exe') -Destination $agentExe
+            $credential = [System.Management.Automation.PSCredential]::new($userNameForACL, $securePassword)
+            $packages = @(
+              @{ Name = 'windowsagent'; Import = './internal/windowsagent' },
+              @{ Name = 'retention'; Import = './internal/retention' },
+              @{ Name = 'hubui'; Import = './internal/hubui' },
+              @{ Name = 'chaukas-agent'; Import = './cmd/chaukas-agent' }
+            )
+            foreach ($package in $packages) {
+              $exe = Join-Path $testRoot ($package.Name + '.test.exe')
+              go test -c -o $exe $package.Import
+              if ($LASTEXITCODE -ne 0) { throw "Could not compile normal-user test executable for $($package.Name)." }
+              $stdout = Join-Path $stdoutDir ($package.Name + '.out.txt')
+              $stderr = Join-Path $stdoutDir ($package.Name + '.err.txt')
+              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_REQUIRE_WINDOWS_E2E = '1'; CHAUKAS_AGENT_EXE = $agentExe } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              Get-Content $stdout
+              Get-Content $stderr
+              if ($process.ExitCode -ne 0) { throw "Normal-user Windows tests failed for $($package.Name) with exit code $($process.ExitCode)." }
+            }
+            $taskDump = & "$env:SystemRoot\System32\schtasks.exe" /Query /FO CSV 2>&1
+            if ($LASTEXITCODE -eq 0 -and ($taskDump | Select-String 'ChaukasExpire_')) { throw 'A Chaukas retention task remained after the normal-user test run.' }
+            $normalProfile = Join-Path $env:SystemDrive "Users\$username"
+            $retentionDir = Join-Path $normalProfile 'AppData\Roaming\Chaukas\retention'
+            if (Test-Path $retentionDir) {
+              $leftovers = @(Get-ChildItem -LiteralPath $retentionDir -Force)
+              if ($leftovers.Count -gt 0) { throw 'Normal-user retention files remained after the tests.' }
+            }
+            Write-Output 'NORMAL-USER Windows tests passed; no Chaukas task or retention file remains.'
+          }
+          finally {
+            if ($createdUser) {
+              $user = Get-LocalUser -Name $username -ErrorAction SilentlyContinue
+              if ($user) {
+                $profile = Get-CimInstance Win32_UserProfile | Where-Object SID -eq $user.SID.Value
+                if ($profile) { $profile | Remove-CimInstance }
+                Remove-LocalUser -Name $username
+              }
+            }
+            Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }

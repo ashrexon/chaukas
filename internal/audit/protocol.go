@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -203,18 +204,19 @@ func (b *Broker) Confirm(id string, confirmed bool) bool {
 }
 
 func ValidateResult(r Result) error {
-	if r.Version != ProtocolVersion || len(r.Checks) != FixedCheckCount || len(r.Checks) > MaxChecks {
+	expected := ExpectedCheckIDs(r.OS)
+	if r.Version != ProtocolVersion || len(r.Checks) != len(expected) || len(r.Checks) > MaxChecks {
 		return errors.New("invalid result version or check count")
 	}
 	if r.Hostname == "" || r.OS == "" || !validText(r.Hostname, MaxHostnameBytes) || !validText(r.OS, MaxTextBytes) {
 		return errors.New("invalid hostname or OS text")
 	}
-	if r.Privilege != "normal" && r.Privilege != "root" {
+	if r.Privilege != "normal" && r.Privilege != "root" && r.Privilege != "administrator" {
 		return errors.New("invalid privilege mode")
 	}
 	seen := make(map[string]bool, len(r.Checks))
 	for _, c := range r.Checks {
-		if !validCheckID(c.ID) || !fixedCheckID(c.ID) || seen[c.ID] {
+		if !validCheckID(c.ID) || !containsCheckID(expected, c.ID) || seen[c.ID] {
 			return errors.New("invalid or duplicate check ID")
 		}
 		seen[c.ID] = true
@@ -225,7 +227,7 @@ func ValidateResult(r Result) error {
 			return errors.New("invalid check detail")
 		}
 	}
-	for _, id := range fixedCheckIDs {
+	for _, id := range expected {
 		if !seen[id] {
 			return errors.New("fixed result is missing a check")
 		}
@@ -235,8 +237,19 @@ func ValidateResult(r Result) error {
 
 var fixedCheckIDs = []string{"os_release", "update_metadata", "support_status", "automatic_updates", "admin_accounts", "unused_accounts", "ssh_settings", "listening_ports", "disk_encryption", "firewall", "screen_lock", "shares", "selected_services"}
 
-func fixedCheckID(id string) bool {
-	for _, known := range fixedCheckIDs {
+var fixedWindowsCheckIDs = []string{"updates", "supported_version", "antivirus", "firewall", "disk_encryption", "accounts", "password_lock_policy", "remote_desktop", "shares", "autorun", "software_risk", "wifi_security"}
+
+// ExpectedCheckIDs returns a copy of the fixed catalog for the reported OS.
+// The OS label is untrusted; it selects only one of two built-in catalogs.
+func ExpectedCheckIDs(osLabel string) []string {
+	if strings.HasPrefix(strings.ToLower(osLabel), "windows") {
+		return append([]string(nil), fixedWindowsCheckIDs...)
+	}
+	return append([]string(nil), fixedCheckIDs...)
+}
+
+func containsCheckID(expected []string, id string) bool {
+	for _, known := range expected {
 		if id == known {
 			return true
 		}
@@ -430,10 +443,7 @@ func validText(value string, max int) bool {
 		return false
 	}
 	for _, r := range value {
-		if r < 0x20 && r != '\t' {
-			return false
-		}
-		if r == 0x7f {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return false
 		}
 	}

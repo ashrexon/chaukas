@@ -181,6 +181,29 @@ func TestResultStrictValidationAndLimits(t *testing.T) {
 	}
 }
 
+func TestWindowsResultUsesItsFixedCatalog(t *testing.T) {
+	checks := make([]Check, 0, len(fixedWindowsCheckIDs))
+	for _, id := range fixedWindowsCheckIDs {
+		checks = append(checks, Check{ID: id, Status: "could_not_check", Detail: "Administrator access is required."})
+	}
+	result := Result{Version: ProtocolVersion, Hostname: "OFFICE-PC", OS: "Windows 11", Privilege: "normal", Checks: checks}
+	if err := ValidateResult(result); err != nil {
+		t.Fatalf("Windows fixed catalog rejected: %v", err)
+	}
+	result.Checks = append(result.Checks, Check{ID: "selected_services", Status: "could_not_check"})
+	if err := ValidateResult(result); err == nil {
+		t.Fatal("mixed Windows/Linux catalogs accepted")
+	}
+}
+
+func TestResultRejectsBidirectionalHostnameControls(t *testing.T) {
+	result := validResult()
+	result.Hostname = "OFFICE-\u202ePC"
+	if err := ValidateResult(result); err == nil {
+		t.Fatal("bidirectional override in hostname accepted")
+	}
+}
+
 func TestPinnedClientDoesNotSendSecretToFakeHub(t *testing.T) {
 	var joins atomic.Int32
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

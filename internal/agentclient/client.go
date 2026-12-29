@@ -1,6 +1,5 @@
-//go:build linux
-
-package linuxagent
+// Package agentclient implements the shared pinned join and one-result upload.
+package agentclient
 
 import (
 	"bytes"
@@ -72,15 +71,15 @@ func EnrollAndSubmit(ctx context.Context, parsed audit.ParsedInvite, result audi
 	dec := json.NewDecoder(bytes.NewReader(responseBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&joined); err != nil || len(joined.Token) != 43 {
-		return errors.New("hub returned an invalid enrollment response")
-	}
-	decodedToken, tokenErr := base64.RawURLEncoding.DecodeString(joined.Token)
-	if tokenErr != nil || len(decodedToken) != 32 {
 		return errors.New("hub returned an invalid enrollment token")
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		return errors.New("hub returned trailing enrollment data")
+	}
+	decodedToken, tokenErr := base64.RawURLEncoding.DecodeString(joined.Token)
+	if tokenErr != nil || len(decodedToken) != 32 {
+		return errors.New("hub returned an invalid enrollment token")
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {

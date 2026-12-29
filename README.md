@@ -79,6 +79,31 @@ If automatic cleanup cannot be registered on a new audit, Chaukas does not open 
 
 The agent makes outbound connections only to the numeric endpoint in its invite. The application does not install an outbound firewall rule, so the host network's existing outbound access remains in place. End the audit in the browser to close the selected-interface listener immediately.
 
+## Milestone 3: Windows agent
+
+Build the standalone Windows agent on Windows:
+
+```powershell
+go build -trimpath -o chaukas-agent.exe ./cmd/chaukas-agent
+```
+
+It uses the same one-use invite, TLS 1.3 certificate pin, result envelope, owner confirmation, one-run lifetime, and ten-minute deadline as the Linux agent. Run it from a terminal on the approved Windows PC, compare the displayed hub fingerprint, and enter the invite when asked. It accepts no command-line arguments, installs nothing, starts no listener, and leaves no result file. It asks the local person to approve its fixed read plan before collection. DLL lookup is restricted to System32. PowerShell is launched by its absolute trusted System32 path with a fixed script and no user input.
+
+The 12 checks report local hotfix metadata, offline Windows support status, antivirus registration, local Domain/Private/Public firewall profile settings, BitLocker state, local account/admin counts and stale local-account counts, password and lock policy, the local Remote Desktop setting, share count, Run/RunOnce counts, a fixed list of remote-control software names for review, and connected Wi-Fi authentication type. Names and SSID/key values are not sent.
+
+These values are limited observations. A hotfix record does not prove all updates are installed. Supported Windows 11 and Server releases are compared with a dated offline Microsoft lifecycle table; Chaukas reports `could_not_check` if the table is stale, or if the edition/release is unknown. Windows 10 22H2 reports that standard servicing ended but cannot verify Extended Security Updates enrollment. Antivirus registration codes are not a health verdict; registry firewall values may not equal effective policy; other encryption tools are not checked; account last-logon data can be missing; RDP is a local setting; and the offline agent cannot compare installed app versions with a current vulnerability catalog. Without admin rights, antivirus, firewall, BitLocker, account/admin membership, password/lock policy, and shares are `could_not_check`, never a pass. No Wi-Fi connection also returns `could_not_check`.
+
+The Windows 30-day task repeats daily without an end date and uses Task Scheduler's missed-run setting. If the computer is off at expiry, the task is eligible when its scheduler resumes. The user can choose to cancel automatic deletion; Chaukas says this plainly and keeps results until the owner deletes them. GitHub Actions tests a real Windows scheduler task with an already-past deadline, but does not power off a physical laptop.
+
+## Milestone 3 verification
+
+```sh
+go test -count=1 -race ./...
+go vet ./...
+```
+
+GitHub Actions runs Windows tests and builds on a Windows 2025 runner as the administrative runner account, then runs native test executables as a temporary standard user. The Windows suite includes the full permission-gated hub-to-agent audit over a chosen interface, TLS-pinned agent submission, Task Scheduler expiry/cancellation, and checks that no task, marker, or fake result remains. CI results and exact test names are listed in `STATUS.md`. A hosted runner is not an office PC: it cannot confirm local policy, real Wi-Fi, hardware encryption, or a physical power-off cycle.
+
 ## Milestone 2 verification
 
 ```sh
@@ -87,7 +112,7 @@ go vet ./...
 scripts/test-linux-containers.sh
 ```
 
-The container script uses official Ubuntu, Debian, and Fedora images on a temporary internal Docker network, publishes no ports, and removes only its own containers/network. To test the live systemd user timer on a Linux host, run `CHAUKAS_TEST_SYSTEMD=1 go test ./internal/retention -run '^TestSystemdUserTimerDeletesFakeDataWhenEnabled$'`. Containers share the host kernel, so they cannot prove real hardware behavior, firmware/secure boot, physical disk encryption, desktop lock behavior, client-site firewall behavior, or NIC isolation on bare metal. They also do not test a Windows agent or network discovery; neither exists in this milestone. Windows Task Scheduler behavior has not been runtime-tested here.
+The container script uses official Ubuntu, Debian, and Fedora images on a temporary internal Docker network, publishes no ports, and removes only its own containers/network. To test the live systemd user timer on a Linux host, run `CHAUKAS_TEST_SYSTEMD=1 go test ./internal/retention -run '^TestSystemdUserTimerDeletesFakeDataWhenEnabled$'`. Containers share the host kernel, so they cannot prove real hardware behavior, firmware/secure boot, physical disk encryption, desktop lock behavior, client-site firewall behavior, or NIC isolation on bare metal.
 
 ## Reset and cleanup
 
@@ -115,9 +140,11 @@ This uses only fake answers and temporary encrypted data. Playwright is not a ru
 ## Source and scope
 
 - [CERT-In control baseline (official PDF)](https://www.cert-in.org.in/PDF/Elemental_Cyber_Defense_Controls_for_MSME.pdf)
+- [Microsoft Windows 11 release support dates](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client)
+- [Microsoft Windows Server support dates](https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info)
 - [Delhi IT Department copy](https://it.delhi.gov.in/sites/default/files/IT/generic_multiple_files/elemental_cyber_defense.pdf)
 - The complete 45-item mapping and milestone gates are in [`PLAN.md`](PLAN.md).
 - The browser and audit threat model is in [`THREAT-MODEL.md`](THREAT-MODEL.md).
 - Direct and development dependencies and their reasons/licences are recorded in [`DEPENDENCIES.md`](DEPENDENCIES.md).
 
-The current milestone includes the permission-gated hub and Linux one-run agent. Windows agent, network discovery, comparison reports, installers, and publishing remain gated as described in [`PLAN.md`](PLAN.md).
+The current milestone includes the permission-gated hub and one-run Linux and Windows agents. Network discovery, comparison reports, installers, and release publishing remain gated as described in [`PLAN.md`](PLAN.md).

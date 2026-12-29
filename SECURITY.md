@@ -2,11 +2,11 @@
 
 ## Scope
 
-The current scope includes Milestone 1 and Milestone 2: the loopback browser/terminal self-check, a permission-gated local hub, a one-run Linux agent, and a host-side one-shot cleanup task for default-retention audit data. There is no Windows agent, network discovery, account, or cloud service.
+The current scope includes Milestones 1–3: the loopback browser/terminal self-check, a permission-gated local hub, one-run Linux and Windows agents, and user-level cleanup tasks for default-retention audit data. There is no network discovery, account, or cloud service.
 
 Chaukas is a self-check based on CERT-In material. It does not certify that a device or office is secure. Owner-provided answers and evidence are not independently verified in M1.
 
-The Linux agent reads only fixed named system metadata, asks the local operator first, and sends one bounded result to the hub over TLS 1.3 after pinning the invite's certificate fingerprint. It installs nothing and opens no client port. Results are hostile input, remain pending until the owner confirms the PC name, are escaped in browser/PDF text, and are not written to logs. Unsupported checks use `could_not_check`.
+The Linux and Windows agents read only fixed named system metadata, ask the local operator first, and send one bounded result to the hub over TLS 1.3 after pinning the invite's certificate fingerprint. They install nothing and open no client port. Windows uses fixed local API/registry checks and a fixed, bounded PowerShell query; it reports offline or unavailable checks as `could_not_check`. Results are hostile input, remain pending until the owner confirms the PC name, are escaped in browser/PDF text, and are not written to logs. Unsupported checks use `could_not_check`.
 
 ## Reporting a vulnerability
 

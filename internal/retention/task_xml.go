@@ -1,15 +1,33 @@
 package retention
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/xml"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-func expiryPowerShell(dataPath, taskName, markerPath string) string {
-	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
-	return "$ErrorActionPreference='Stop'; $p=" + quote(dataPath) + "; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }; Unregister-ScheduledTask -TaskName " + quote(taskName) + " -Confirm:$false -ErrorAction Stop; Remove-Item -LiteralPath " + quote(markerPath) + " -Force -ErrorAction Stop"
+func scheduledTaskName(userID, absolutePath string) string {
+	sum := sha256.Sum256([]byte(userID + "\x00" + filepath.Clean(absolutePath)))
+	return "ChaukasExpire_" + hex.EncodeToString(sum[:16])
 }
+
+func expiryPowerShell(dataPath, taskName, markerPath string) string {
+	return "$ErrorActionPreference='Stop'; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(dataPath) + ")); if ([IO.File]::Exists($p)) { [IO.File]::Delete($p) }; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }; $n=" + psEncodedLiteral(taskName) + "; $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " try { $null=$root.GetTask($n); $root.DeleteTask($n,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }"
+}
+
+func cancelTaskPowerShell(taskName, markerPath string) string {
+	return "$ErrorActionPreference='Stop'; $n=" + psEncodedLiteral(taskName) + "; $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(markerPath) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); " + taskSchedulerRoot + " try { $null=$root.GetTask($n); $root.DeleteTask($n,0) } catch { if ($_.Exception.HResult -ne -2147024894) { throw } }; if ([IO.File]::Exists($m)) { [IO.File]::Delete($m) }"
+}
+
+func psEncodedLiteral(value string) string {
+	return "'" + base64.StdEncoding.EncodeToString([]byte(value)) + "'"
+}
+
+const taskSchedulerRoot = `$root=$svc.GetFolder('\');`
 
 func scheduledTaskXML(userID, command, arguments, workDir string, deadline time.Time) ([]byte, error) {
 	task := struct {
@@ -23,6 +41,11 @@ func scheduledTaskXML(userID, command, arguments, workDir string, deadline time.
 			Time struct {
 				StartBoundary string `xml:"StartBoundary"`
 				Enabled       bool   `xml:"Enabled"`
+				Repetition    struct {
+					Interval          string `xml:"Interval"`
+					Duration          string `xml:"Duration,omitempty"`
+					StopAtDurationEnd bool   `xml:"StopAtDurationEnd"`
+				} `xml:"Repetition"`
 			} `xml:"TimeTrigger"`
 		} `xml:"Triggers"`
 		Principals struct {
@@ -56,6 +79,8 @@ func scheduledTaskXML(userID, command, arguments, workDir string, deadline time.
 	task.Registration.Author = "Chaukas"
 	task.Triggers.Time.StartBoundary = deadline.UTC().Format(time.RFC3339)
 	task.Triggers.Time.Enabled = true
+	task.Triggers.Time.Repetition.Interval = "P1D"
+	task.Triggers.Time.Repetition.StopAtDurationEnd = false
 	task.Principals.Principal.ID = "CurrentUser"
 	task.Principals.Principal.UserID = userID
 	task.Principals.Principal.LogonType = "S4U"

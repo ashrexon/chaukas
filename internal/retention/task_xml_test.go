@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"encoding/base64"
 	"encoding/xml"
 	"strings"
 	"testing"
@@ -10,12 +11,13 @@ import (
 func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T) {
 	dataPath := `C:\Users\Sample\Office & O'Brien\audit.enc`
 	markerPath := `C:\Users\Sample\AppData\Chaukas\retention\job.scheduled`
-	name := "ChaukasExpire_0123456789abcdef"
+	name := scheduledTaskName("S-1-5-21-1-2-3-1001", dataPath)
 	command := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
 	powershell := expiryPowerShell(dataPath, name, markerPath)
 	arguments := "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command " + windowsQuoteArg(powershell)
 	deadline := time.Date(2030, 2, 3, 4, 5, 6, 0, time.UTC)
-	data, err := scheduledTaskXML("S-1-5-21-1-2-3-1001", command, arguments, `C:\Users\Sample\AppData\Roaming\Chaukas\retention`, deadline)
+	workDir := `C:\Windows\System32`
+	data, err := scheduledTaskXML("S-1-5-21-1-2-3-1001", command, arguments, workDir, deadline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,23 +28,69 @@ func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T)
 			LogonType string `xml:"LogonType"`
 			RunLevel  string `xml:"RunLevel"`
 		} `xml:"Principals>Principal"`
-		StartWhenAvailable bool `xml:"Settings>StartWhenAvailable"`
+		StartWhenAvailable bool   `xml:"Settings>StartWhenAvailable"`
+		RepeatEvery        string `xml:"Triggers>TimeTrigger>Repetition>Interval"`
+		RepeatDuration     string `xml:"Triggers>TimeTrigger>Repetition>Duration"`
 		Action             struct {
-			Command   string `xml:"Exec>Command"`
-			Arguments string `xml:"Exec>Arguments"`
+			Command          string `xml:"Exec>Command"`
+			Arguments        string `xml:"Exec>Arguments"`
+			WorkingDirectory string `xml:"Exec>WorkingDirectory"`
 		} `xml:"Actions"`
 	}
 	if err := xml.Unmarshal(data, &task); err != nil {
 		t.Fatalf("scheduled task XML is invalid: %v\n%s", err, data)
 	}
-	if task.XMLName.Local != "Task" || task.Principal.UserID != "S-1-5-21-1-2-3-1001" || task.Principal.LogonType != "S4U" || task.Principal.RunLevel != "LeastPrivilege" || !task.StartWhenAvailable {
+	if task.XMLName.Local != "Task" || task.Principal.UserID != "S-1-5-21-1-2-3-1001" || task.Principal.LogonType != "S4U" || task.Principal.RunLevel != "LeastPrivilege" || !task.StartWhenAvailable || task.RepeatEvery != "P1D" || task.RepeatDuration != "" {
 		t.Fatalf("scheduled task security/lifetime fields are wrong: %+v", task)
 	}
-	if task.Action.Command != command || !strings.Contains(task.Action.Arguments, "Office & O''Brien") || !strings.Contains(task.Action.Arguments, "Remove-Item -LiteralPath") || !strings.Contains(string(data), deadline.Format(time.RFC3339)) {
-		t.Fatalf("scheduled task action did not preserve its literal file path: %+v", task.Action)
+	if task.Action.Command != command || task.Action.WorkingDirectory != workDir || !strings.Contains(task.Action.Arguments, psEncodedLiteral(dataPath)) || !strings.Contains(task.Action.Arguments, psEncodedLiteral(markerPath)) || strings.Contains(task.Action.Arguments, dataPath) || !strings.Contains(task.Action.Arguments, "Schedule.Service") || !strings.Contains(string(data), deadline.Format(time.RFC3339)) {
+		t.Fatalf("scheduled task action did not safely preserve its exact file paths: %+v", task.Action)
 	}
 }
 
+func TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker(t *testing.T) {
+	path := `C:\Users\Sample\Office\audit.enc`
+	first := scheduledTaskName("S-1-5-21-1-2-3-1001", path)
+	second := scheduledTaskName("S-1-5-21-1-2-3-1002", path)
+	if first == second {
+		t.Fatal("different Windows users share a retention task identity")
+	}
+	marker := `C:\Users\Sample\AppData\Chaukas\retention\job.scheduled`
+	script := cancelTaskPowerShell(first, marker)
+	if !strings.Contains(script, "$root.GetTask($n); $root.DeleteTask($n,0)") || !strings.Contains(script, "[IO.File]::Exists($m)") {
+		t.Fatal("cancellation does not check/delete the exact task independently of its marker")
+	}
+	if strings.Contains(script, "if ([IO.File]::Exists($m)) { $svc") {
+		t.Fatal("missing marker can skip cancellation of an existing scheduled task")
+	}
+}
+
+func TestRetentionPowerShellEmbedsBase64PathsAndExactRoot(t *testing.T) {
+	path := `C:\Users\Sample\Office '%COMSPEC%; Start-Process calc\audit.enc`
+	marker := `C:\Users\Sample\AppData\retention\job.scheduled`
+	script := expiryPowerShell(path, "ChaukasExpire_safe", marker)
+	for _, value := range []string{path, marker} {
+		encoded := "'" + base64.StdEncoding.EncodeToString([]byte(value)) + "'"
+		if strings.Contains(script, value) || !strings.Contains(script, encoded) {
+			t.Fatal("task action did not embed a path as a base64 literal")
+		}
+	}
+	if strings.Contains(script, "%") {
+		t.Fatal("task action can expand an environment variable from an exact path")
+	}
+	if strings.Contains(script, "Unregister-ScheduledTask") || strings.Contains(script, "Remove-Item") {
+		t.Fatal("expiry depends on PowerShell module/cmdlet path resolution")
+	}
+	rootPath := `$root=$svc.GetFolder('\')`
+	if !strings.Contains(script, rootPath) || strings.Contains(script, `$svc.GetFolder('\\')`) {
+		t.Fatalf("Task Scheduler COM root path must be one literal backslash: %q", script)
+	}
+	cancel := cancelTaskPowerShell("ChaukasExpire_safe", marker)
+	encodedMarker := "'" + base64.StdEncoding.EncodeToString([]byte(marker)) + "'"
+	if strings.Contains(cancel, marker) || !strings.Contains(cancel, encodedMarker) {
+		t.Fatal("cancel action did not embed the marker path as a base64 literal")
+	}
+}
 func TestWindowsCommandLineQuotesEmbeddedQuotesAndBackslashes(t *testing.T) {
 	value := `powershell -Command "a b\\"`
 	quoted := windowsQuoteArg(value)

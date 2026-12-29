@@ -241,7 +241,11 @@ func TestPermissionFormOpensOnlySelectedInterface(t *testing.T) {
 		t.Fatal("End audit left its selected-interface listener open")
 	}
 	response = postAction("keep", "keep")
+	body, _ = io.ReadAll(response.Body)
 	response.Body.Close()
+	if !strings.Contains(string(body), "Automatic 30-day deletion was cancelled") {
+		t.Fatal("owner cancel choice did not clearly say automatic deletion was cancelled")
+	}
 	if retention.cancels != 1 || !server.store.Details().KeepForever {
 		t.Fatal("keep choice did not cancel expiry and persist")
 	}

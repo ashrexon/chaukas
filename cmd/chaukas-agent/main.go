@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashrexon/chaukas/internal/agentclient"
 	"github.com/ashrexon/chaukas/internal/audit"
 	"github.com/ashrexon/chaukas/internal/linuxagent"
 	"golang.org/x/term"
@@ -53,7 +54,7 @@ func main() {
 		fail("The invitation is not valid.")
 	}
 	fmt.Printf("Hub endpoint: %s\nHub certificate fingerprint: %s\n", parsed.Endpoint, parsed.Fingerprint)
-	if err := linuxagent.VerifyHub(ctx, parsed); err != nil {
+	if err := agentclient.VerifyHub(ctx, parsed); err != nil {
 		fail("Could not verify the hub. The invitation secret was not sent. " + err.Error())
 	}
 	fmt.Println("Hub certificate verified against the fingerprint in the invitation.")
@@ -67,7 +68,7 @@ func main() {
 	if err := audit.ValidateResult(result); err != nil {
 		fail("Local result validation failed.")
 	}
-	if err := linuxagent.EnrollAndSubmit(ctx, parsed, result); err != nil {
+	if err := agentclient.EnrollAndSubmit(ctx, parsed, result); err != nil {
 		fail(err.Error())
 	}
 	fmt.Println("The bounded result was sent once. The owner must confirm this PC name before it counts.")

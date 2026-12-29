@@ -56,7 +56,7 @@ Source read in full: [CERT-In PDF](https://www.cert-in.org.in/PDF/Elemental_Cybe
 | VAA.1 | Asked | Are critical assets and applications independently assessed at least yearly, with fixes tracked? |
 | VAA.2 | Asked | Are risk assessments repeated and tailored to the office? |
 
-The automatic checks in this table are the only machine observations in scope. M2's one-run read-only Linux agent reports fixed local facts; it does not scan a network, change settings, run remote commands, or install software. Its only network connection is the approved hub. This plan and `THREAT-MODEL.md` were approved for M2 with the constraints below. No Windows agent or network discovery is in this milestone.
+The automatic checks in this table are the only machine observations in scope. M2's one-run read-only Linux agent reports fixed local facts; M3 adds a one-run Windows agent with a separate fixed catalog. Neither agent scans a network, changes settings, runs remote commands, installs software, or accepts executable code from the hub. Their only network connection is the approved hub. Network discovery remains a separately gated milestone.
 
 ## Screens and user flow
 
@@ -90,10 +90,19 @@ The one-run agent executable itself is user-provided and is not deleted by the p
 
 ### Later milestones, still gated
 
-- Windows read-only agent: OS/update support; antivirus; firewall; disk encryption; administrator and unused accounts; password/lock policy; Remote Desktop; shares; autorun; risky/outdated software; and Wi-Fi security. It requires its own approval and is not part of M2.
 - Approved-range network discovery: show and validate the exact numeric range before gentle, rate-limited probes of devices, likely types, open ports, and selected risky services. No exploit, credential attempt, or probe outside scope. It requires its own approval and is not part of M2.
 - Final comparison and reports: compare owner answers with confirmed device observations, produce owner/IT reports, action plan, PDF, and prior-checkup comparison. It is later work.
 - Final report: one-page owner summary, complete IT control list, comparison with the last checkup, PDF export, and a practical 30-day action plan. Each control outcome is `confirmed`, `contradicted`, `proof shown`, `only claimed`, or `could not check`. “Could not check” is never a pass. An owner photo/date is still `proof shown` until independently validated; an observation can only corroborate the specific host fact it checked.
+
+### M3: one-run Windows agent and Windows verification
+
+The Windows agent is a standalone amd64 program. It installs nothing, creates no service/startup entry or listener, makes no changes, accepts no command-line arguments, and keeps no result file. Its terminal flow displays the fixed read plan, reads the one-time invite without echo, verifies the same pinned TLS 1.3 certificate format used by Linux before sending the secret, asks for local consent, submits one shared versioned result, then exits. The total lifetime is capped at ten minutes. Windows DLL loading is restricted to System32 before collection; PowerShell is invoked only by absolute path returned by Windows system-directory APIs, with fixed script text, a clean environment, bounded output, and no user-provided commands or data.
+
+The catalog has 12 checks: local hotfix metadata; Windows support lifecycle; antivirus registration; Domain/Private/Public firewall profile settings; BitLocker volume state; local account/admin counts and accounts without a recorded logon or with a last logon over 90 days ago; minimum password length, password age, and lockout threshold; the local Remote Desktop setting; local share count; Run/RunOnce entry count; a fixed remote-control software review list; and current Wi-Fi authentication type. It does not send account, software, Wi-Fi, share, or startup-entry names. Normal-user runs mark administrator-only checks `could_not_check`; they never turn missing access into a pass.
+
+The Windows catalog reports observations, not security verdicts. A hotfix record does not prove all updates are installed. Supported Windows 11/Server releases are compared with a dated offline Microsoft lifecycle table reviewed 2026-12-29; the check becomes `could_not_check` after the table is 90 days old, for unknown editions/releases, and when support entitlements cannot be determined. Windows 10 22H2 reports that standard servicing ended but cannot verify ESU enrollment. Antivirus registration codes are not an antivirus health verdict; registry firewall values may differ from effective policy; only BitLocker is reported for disk encryption; account-age data is local SAM last-logon metadata; RDP is a registry setting; the software list has no current offline vendor vulnerability catalog; and no connected Wi-Fi means `could_not_check`. OWE and all named WPA/WPA2/WPA3 authentication enum values are preserved as labels without recording SSID or key.
+
+Windows verification runs on GitHub-hosted Windows as its administrative runner user and as a newly created standard user. It tests the native hub, the Windows agent against a fake pinned TLS hub, a full owner-permission-gated audit over the chosen interface, actual Task Scheduler registration/deletion and an already-missed deadline, and that no task/marker/result remains. The already-missed deadline test exercises scheduler catch-up while Windows is running; it does not power off a physical laptop. `StartWhenAvailable` plus indefinite daily repetition keeps a missed task eligible after the scheduler resumes. No network discovery is in M3.
 
 ## Data model
 
@@ -113,12 +122,12 @@ At rest, the complete serialized record and selected evidence are encrypted with
 |---|---|---|
 | 0 | Read the complete CERT-In source; map all 45 recommendations and record the threat model. | Done. |
 | 1 | Bilingual local questionnaire, quick/full modes, encrypted save/resume and PDF. | Done. |
-| 2 | Permission-gated local hub; one chosen-interface TLS 1.3 listener; one-use fingerprint-bound join; Linux one-run agent; pending owner confirmation; encrypted results/retention/deletion. | Done and tested locally. No discovery or Windows agent. See `STATUS.md`. |
-| 3 | Windows one-run read-only agent with the same result schema and lifetime/safety rules. | Not started; separate approval. |
+| 2 | Permission-gated local hub; one chosen-interface TLS 1.3 listener; one-use fingerprint-bound join; Linux one-run agent; pending owner confirmation; encrypted results/retention/deletion. | Done; see `STATUS.md`. |
+| 3 | Windows one-run read-only agent, same pinned join/result format, missed-deadline cleanup, attacker review, and native Windows CI as admin and normal user. | Approved and implemented; native CI result recorded in `STATUS.md`. |
 | 4 | Approved-range network discovery with gentle limits and scope enforcement. | Not started; separate approval. |
 | 5 | Answer/observation comparison, owner and IT reports, 30-day action plan, PDF, and prior-checkup comparison. | Not started; gated. |
 | 6 | Installers and packaging after both agents are validated. | Not started. |
-| 7 | GitHub Actions for reproducible checks/builds and release artifacts. | Not started. No publishing without a separate instruction. |
+| 7 | GitHub Actions for reproducible checks/builds and release artifacts. | CI checks are part of M3; release artifacts remain gated. |
 
 ## Test plan
 
@@ -138,5 +147,7 @@ M1 tests must include:
 - `go test ./...`, `go vet ./...`, Linux build/run, and `GOOS=windows GOARCH=amd64 go build ./...`.
 - README commands are exercised as written; no network calls at app runtime. Windows execution is reported as untested unless a Windows host/VM is available.
 
-M2 tests must include a fake hub; wrong/tampered hub certificate; code replay and expiry; two agents racing to consume a code; agent deadline; exact selected-interface binding and no newly created client listener; strict size/schema limits; hostile hostname escaping; hub crash during an audit; owner confirm/reject; encrypted result retention, OS cleanup-task registration, deadline deletion, and delete-now cancellation; root executable/path/environment checks; no unencrypted/local runtime leftovers; and real Ubuntu, Debian, and Fedora containers. Run a short-deadline Linux systemd user-timer integration test. Cross-build the Windows hub/task integration but report native Windows scheduler behavior as untested. Container limits must be listed: shared host kernel, no proof of physical NIC isolation or hardware-backed disk encryption, and no proof of behavior on a full bare-metal desktop or every systemd/boot configuration. The Windows agent and network discovery are outside M2.
+M2 tests include a fake hub; wrong/tampered hub certificate; code replay and expiry; two agents racing to consume a code; agent deadline; exact selected-interface binding and no newly created client listener; strict size/schema limits; hostile hostname escaping; hub crash during an audit; owner confirm/reject; encrypted result retention, OS cleanup-task registration, deadline deletion, and delete-now cancellation; root executable/path/environment checks; no unencrypted/local runtime leftovers; and real Ubuntu, Debian, and Fedora containers. The live systemd user-timer test removes fake data at its deadline. Container limits are listed: shared host kernel, no proof of physical NIC isolation or hardware-backed disk encryption, and no proof of behavior on a full bare-metal desktop or every systemd/boot configuration.
+
+M3 verification must run the Windows test suite natively as an administrator and as a standard user. Include a required selected-interface hub/agent end-to-end test; fake TLS-pinned Windows agent upload; exact fixed catalog and status checks; actual scheduler registration and action; an expired deadline that is due when the scheduler is active; task/marker/result cleanup; a normal-user privilege test where admin-only checks remain `could_not_check`; full Windows hub and agent builds; and Linux race tests/builds. Record all results and the CI URL. A GitHub-hosted Windows VM is not a physical office PC: do not claim hardware disk-encryption coverage, real Wi-Fi availability, user's local policy, or an actual power-off cycle.
 
