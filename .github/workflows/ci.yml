@@ -44,6 +44,7 @@ jobs:
         env:
           CHAUKAS_AGENT_EXE: ${{ runner.temp }}\chaukas-agent.exe
           CHAUKAS_REQUIRE_WINDOWS_E2E: '1'
+          CHAUKAS_REQUIRE_INTERACTIVE_TASK_RUN: '1'
       - name: Check administrator retention cleanup
         shell: pwsh
         run: |
@@ -92,7 +93,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "Could not compile normal-user test executable for $($package.Name)." }
               $stdout = Join-Path $stdoutDir ($package.Name + '.out.txt')
               $stderr = Join-Path $stdoutDir ($package.Name + '.err.txt')
-              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe; APPDATA = $normalAppData; TEMP = $normalTemp; TMP = $normalTemp } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe; APPDATA = $normalAppData; CHAUKAS_REQUIRE_INTERACTIVE_TASK_RUN = '0'; TEMP = $normalTemp; TMP = $normalTemp } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
               Get-Content $stdout
               Get-Content $stderr
               if ($process.ExitCode -ne 0) { throw "Normal-user Windows tests failed for $($package.Name) with exit code $($process.ExitCode)." }
