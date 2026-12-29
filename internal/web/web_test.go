@@ -63,16 +63,22 @@ func TestOpenBrowserUsesThePrintedLoopbackAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
+	var got string
+	observed := false
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(logPath); err == nil {
-			if string(data) != want {
-				t.Fatalf("browser opener received %q, want %q", data, want)
+			observed = true
+			got = string(data)
+			if got == want {
+				return
 			}
-			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("browser opener was not launched")
+	if !observed {
+		t.Fatal("browser opener was not launched")
+	}
+	t.Fatalf("browser opener received %q, want %q", got, want)
 }
 
 func TestHostOriginAndCSRFChecksRejectCrossSiteRequests(t *testing.T) {

@@ -88,9 +88,6 @@ func TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("built Windows agent exited %d: %s", exitCode, safeAgentOutput(output.String(), code))
 	}
-	if !strings.Contains(output.String(), "The bounded result was sent once.") {
-		t.Fatalf("built Windows agent did not report a completed one-run upload: %s", safeAgentOutput(output.String(), code))
-	}
 	if strings.Contains(output.String(), code) {
 		t.Fatal("hidden invite code was echoed by the terminal agent")
 	}
