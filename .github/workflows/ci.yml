@@ -68,7 +68,8 @@ jobs:
           $testRoot = Join-Path $env:RUNNER_TEMP 'chaukas-normal-user'
           $stdoutDir = Join-Path $testRoot 'logs'
           $normalTemp = Join-Path $testRoot 'temp'
-          New-Item -ItemType Directory -Force -Path $stdoutDir, $normalTemp | Out-Null
+          $normalAppData = Join-Path $testRoot 'appdata'
+          New-Item -ItemType Directory -Force -Path $stdoutDir, $normalTemp, $normalAppData | Out-Null
           $createdUser = $false
           try {
             New-LocalUser -Name $username -Password $securePassword -PasswordNeverExpires -AccountNeverExpires | Out-Null
@@ -91,15 +92,14 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "Could not compile normal-user test executable for $($package.Name)." }
               $stdout = Join-Path $stdoutDir ($package.Name + '.out.txt')
               $stderr = Join-Path $stdoutDir ($package.Name + '.err.txt')
-              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe; TEMP = $normalTemp; TMP = $normalTemp } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe; APPDATA = $normalAppData; TEMP = $normalTemp; TMP = $normalTemp } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
               Get-Content $stdout
               Get-Content $stderr
               if ($process.ExitCode -ne 0) { throw "Normal-user Windows tests failed for $($package.Name) with exit code $($process.ExitCode)." }
             }
             $taskDump = & "$env:SystemRoot\System32\schtasks.exe" /Query /FO CSV 2>&1
             if ($LASTEXITCODE -eq 0 -and ($taskDump | Select-String 'ChaukasExpire_')) { throw 'A Chaukas retention task remained after the normal-user test run.' }
-            $normalProfile = Join-Path $env:SystemDrive "Users\$username"
-            $retentionDir = Join-Path $normalProfile 'AppData\Roaming\Chaukas\retention'
+            $retentionDir = Join-Path $normalAppData 'Chaukas\retention'
             if (Test-Path $retentionDir) {
               $leftovers = @(Get-ChildItem -LiteralPath $retentionDir -Force)
               if ($leftovers.Count -gt 0) { throw 'Normal-user retention files remained after the tests.' }
