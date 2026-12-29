@@ -174,6 +174,51 @@ func TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing(t *testing.T) {
 	}
 }
 
+func TestWindowsCancelAllTasksRemovesOnlyExactCurrentUserTasks(t *testing.T) {
+	manager := New()
+	first := filepath.Join(t.TempDir(), "fake bulk cleanup one.enc")
+	second := filepath.Join(t.TempDir(), "fake bulk cleanup two.enc")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, []byte("fake encrypted data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Schedule(path, time.Now().Add(24*time.Hour)); err != nil {
+			t.Fatalf("register fake cleanup task: %v", err)
+		}
+		t.Cleanup(func() { _ = manager.Cancel(path) })
+	}
+	unrelatedName := "ChaukasExpire_not-a-generated-name"
+	createWindowsTaskForTest(t, unrelatedName)
+	t.Cleanup(func() { deleteWindowsTaskForTest(unrelatedName) })
+	if err := (taskManager{}).CancelAll(); err != nil {
+		t.Fatalf("cancel all current-user Chaukas tasks: %v", err)
+	}
+	_, _, _, schtasks, err := systemTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, second} {
+		waitForTaskGone(t, windowsTaskNameForTest(t, path), schtasks)
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("CancelAll removed result data instead of only its task: %v", err)
+		}
+	}
+	query := exec.Command(schtasks, "/Query", "/TN", unrelatedName)
+	query.Dir = filepath.Dir(schtasks)
+	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+	if output, err := query.CombinedOutput(); err != nil {
+		t.Fatalf("bulk cleanup removed a non-generated task: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+}
+
+func TestCancelAllPowerShellScopesTasksToVerifiedUserSID(t *testing.T) {
+	sid := "S-1-5-21-1-2-3-1001"
+	script := cancelAllTasksScript(sid)
+	if !strings.Contains(script, psEncodedLiteral(sid)) || strings.Contains(script, sid) || !strings.Contains(script, `^ChaukasExpire_[0-9a-f]{32}$`) || !strings.Contains(script, "$owners[0] -ceq $sid") || !strings.Contains(script, "Could not verify task owner") {
+		t.Fatalf("bulk task cleanup did not fail closed on a strict current-user identity: %s", script)
+	}
+}
+
 func TestWindowsTaskNotFoundRecognition(t *testing.T) {
 	if !taskNotFound([]byte("ERROR: The system cannot find the file specified.")) {
 		t.Fatal("missing Task Scheduler entry was not recognized")
@@ -194,6 +239,43 @@ func windowsTaskNameForTest(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return scheduledTaskName(current.Uid, absolute)
+}
+
+func createWindowsTaskForTest(t *testing.T, name string) {
+	t.Helper()
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, systemDir, _, schtasks, err := systemTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xmlData, err := scheduledTaskXML(current.Uid, filepath.Join(systemDir, "cmd.exe"), "/c exit 0", systemDir, time.Now().Add(365*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "unrelated-task.xml")
+	if err := os.WriteFile(path, xmlData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(schtasks, "/Create", "/TN", name, "/XML", path, "/F")
+	command.Dir = systemDir
+	command.Env = safeSystemEnvironment(filepath.Dir(systemDir), systemDir)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("create unrelated fake task: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+}
+
+func deleteWindowsTaskForTest(name string) {
+	_, _, _, schtasks, err := systemTools()
+	if err != nil {
+		return
+	}
+	command := exec.Command(schtasks, "/Delete", "/TN", name, "/F")
+	command.Dir = filepath.Dir(schtasks)
+	command.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+	_, _ = command.CombinedOutput()
 }
 
 func waitForWindowsDelete(t *testing.T, path string) {

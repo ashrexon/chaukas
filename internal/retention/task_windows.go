@@ -3,6 +3,7 @@
 package retention
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -136,6 +137,37 @@ func (taskManager) Cancel(dataPath string) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return errors.New("Task Scheduler still lists the automatic result deletion task after cancellation")
+}
+
+func (taskManager) CancelAll() error {
+	current, err := user.Current()
+	if err != nil || current.Uid == "" {
+		return errors.New("could not identify the current Windows user for retention cleanup")
+	}
+	windowsDir, systemDir, powershell, _, err := systemTools()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cancelAllTasksScript(current.Uid))
+	command.Dir = systemDir
+	command.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err := command.CombinedOutput()
+	if ctx.Err() != nil {
+		return errors.New("timed out while removing current-user Chaukas expiry tasks")
+	}
+	if err != nil {
+		return fmt.Errorf("could not verify current-user Chaukas expiry-task cleanup: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	if strings.TrimSpace(string(output)) != "CHAUKAS_TASK_CLEANUP_OK" {
+		return fmt.Errorf("current-user Chaukas expiry-task cleanup returned unexpected output: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func cancelAllTasksScript(userID string) string {
+	return "$ErrorActionPreference='Stop'; $sid=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(userID) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $root=$svc.GetFolder('\\'); function Get-ChaukasTasks { foreach($task in $root.GetTasks(1)) { if($task.Name -cmatch '^ChaukasExpire_[0-9a-f]{32}$') { $xml=[xml]$task.Xml; $owners=@($xml.Task.Principals.Principal | ForEach-Object { [string]$_.UserId }); if($owners.Count -ne 1 -or [string]::IsNullOrWhiteSpace($owners[0])) { throw 'Could not verify task owner.' }; if($owners[0] -ceq $sid) { $task } } } }; $chaukasTasks=@(Get-ChaukasTasks); foreach($task in $chaukasTasks) { $root.DeleteTask($task.Name,0) }; $remaining=@(Get-ChaukasTasks); if($remaining.Count -ne 0) { throw 'Current-user Chaukas tasks remain after cleanup.' }; [Console]::Out.Write('CHAUKAS_TASK_CLEANUP_OK')"
 }
 
 func taskNotFound(output []byte) bool {

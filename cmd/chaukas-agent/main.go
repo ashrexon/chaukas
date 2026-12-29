@@ -37,7 +37,7 @@ func main() {
 
 	fmt.Println("Chaukas Linux one-run check. No install, service, startup entry, listener, or local result file is created.")
 	fmt.Printf("Run privilege: %s\n", privilege())
-	fmt.Println("The fixed checks below will read only their named system metadata; names and file contents are not uploaded.")
+	fmt.Println("The fixed checks below read only the named operating-system metadata/configuration. No passwords, personal document contents, or browsing history are read or sent; only the listed settings and counts are sent.")
 	for _, line := range linuxagent.ReadPlan {
 		fmt.Println(" -", line)
 	}

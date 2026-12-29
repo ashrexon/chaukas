@@ -43,7 +43,7 @@ func Collect(now time.Time) audit.Result {
 		privilege = "root"
 	}
 	osName, osCheck := readOS()
-	result := audit.Result{Version: audit.ProtocolVersion, Hostname: host, OS: osName, Privilege: privilege, Checks: []audit.Check{
+	checks := []audit.Check{
 		osCheck,
 		localUpdateCheck(now),
 		check("support_status", "could_not_check", "No reliable offline support-status source is available."),
@@ -57,8 +57,46 @@ func Collect(now time.Time) audit.Result {
 		check("screen_lock", "could_not_check", "A desktop session is not reliably available to this one-run agent."),
 		shareCheck(),
 		riskyServiceCheck(),
-	}}
-	return result
+	}
+	for i := range checks {
+		checks[i].Source = linuxCheckSource(checks[i].ID)
+		checks[i].ReadAt = now.UTC()
+		checks[i].AdminRequired = false
+	}
+	return audit.Result{Version: audit.ProtocolVersion, Hostname: host, OS: osName, Privilege: privilege, Checks: checks}
+}
+
+func linuxCheckSource(id string) string {
+	switch id {
+	case "os_release":
+		return "/etc/os-release: PRETTY_NAME, ID, VERSION_ID"
+	case "update_metadata":
+		return "/var/lib/apt/periodic/update-success-stamp and /var/cache/dnf: modification time only"
+	case "support_status":
+		return "No supported offline support-status source; not checked"
+	case "automatic_updates":
+		return "/etc/apt/apt.conf.d/20auto-upgrades or /etc/dnf/automatic.conf: update settings only"
+	case "admin_accounts":
+		return "/etc/group and /etc/passwd: UID, shell and sudo/wheel count fields only"
+	case "unused_accounts":
+		return "No supported last-use source; not checked"
+	case "ssh_settings":
+		return "/etc/ssh/sshd_config: PermitRootLogin and PasswordAuthentication settings only"
+	case "listening_ports":
+		return "/proc/net/tcp, tcp6, udp, udp6: socket counts only"
+	case "disk_encryption":
+		return "/proc/mounts: root filesystem source label only; encryption state not verified"
+	case "firewall":
+		return "No trusted cross-distribution effective firewall API; not checked"
+	case "screen_lock":
+		return "No reliable one-run desktop-session screen-lock source; not checked"
+	case "shares":
+		return "/etc/exports and /etc/samba/smb.conf: configured share counts only"
+	case "selected_services":
+		return "Fixed systemd service-link paths: telnet, vsftpd, proftpd, Samba, NFS"
+	default:
+		return "Unknown fixed Linux check source"
+	}
 }
 
 func readOS() (string, audit.Check) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	pdfjet "github.com/edragoev1/pdfjet/v9/src"
 	"github.com/edragoev1/pdfjet/v9/src/IBMPlexSans"
@@ -69,7 +70,7 @@ func BuildAuditPDF(details audit.AuditDetails, results []audit.Pending, passphra
 	for _, line := range []struct {
 		value string
 		size  float32
-	}{{"Chaukas | Encrypted Linux audit results", 18}, {"Local training use only. PC results are untrusted observations, not proof of compliance.", 10}, {"Office: " + details.Office, 10}, {"Scope: " + details.Scope, 10}, {"Auditor: " + details.Auditor, 10}, {"Written permission reference: " + details.PermissionRef, 10}, {fmt.Sprintf("Results: %d", len(results)), 11}} {
+	}{{"Chaukas | Encrypted endpoint audit results", 18}, {"Local training use only. PC results are untrusted observations, not proof of compliance.", 10}, {"Office: " + details.Office, 10}, {"Scope: " + details.Scope, 10}, {"Auditor: " + details.Auditor, 10}, {"Written permission reference: " + details.PermissionRef, 10}, {fmt.Sprintf("Results: %d", len(results)), 11}} {
 		if err := write(line.value, line.size); err != nil {
 			return nil, err
 		}
@@ -91,6 +92,9 @@ func BuildAuditPDF(details audit.AuditDetails, results []audit.Pending, passphra
 			if err := write(check.ID+": "+check.Status+" — "+check.Detail, 9); err != nil {
 				return nil, err
 			}
+			if err := write(auditCheckProvenance(check), 8); err != nil {
+				return nil, err
+			}
 		}
 		if err := write("", 9); err != nil {
 			return nil, err
@@ -103,6 +107,14 @@ func BuildAuditPDF(details audit.AuditDetails, results []audit.Pending, passphra
 		return nil, err
 	}
 	return output.Bytes(), nil
+}
+
+func auditCheckProvenance(check audit.Check) string {
+	admin := "no"
+	if check.AdminRequired {
+		admin = "yes"
+	}
+	return "Read from: " + check.Source + " · device-reported read at " + check.ReadAt.UTC().Format(time.RFC3339) + " · Administrator required: " + admin
 }
 
 func WriteAuditPDF(path string, details audit.AuditDetails, results []audit.Pending, passphrase string) error {

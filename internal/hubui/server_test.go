@@ -94,7 +94,7 @@ func TestLoopbackHostOriginAndCSRF(t *testing.T) {
 }
 
 func TestHostileResultTextIsEscaped(t *testing.T) {
-	v := view{Token: "token", HasAudit: true, Details: audit.AuditDetails{Office: "Sample"}, Results: []audit.Pending{{ID: "0123456789abcdef", Result: audit.Result{Version: 1, Hostname: `<script>alert("x")</script>`, OS: "Linux", Privilege: "normal", Checks: []audit.Check{{ID: "os_release", Status: "observed", Detail: `<img src=x onerror=alert(1)>`}}}}}}
+	v := view{Token: "token", HasAudit: true, Details: audit.AuditDetails{Office: "Sample"}, Results: []audit.Pending{{ID: "0123456789abcdef", Result: audit.Result{Version: 1, Hostname: `<script>alert("x")</script>`, OS: "Linux", Privilege: "normal", Checks: []audit.Check{{ID: "os_release", Status: "observed", Detail: `<img src=x onerror=alert(1)>`, Source: `<script>fake source</script>`, ReadAt: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)}}}}}}
 	var out strings.Builder
 	if err := page.Execute(&out, v); err != nil {
 		t.Fatal(err)
@@ -105,6 +105,12 @@ func TestHostileResultTextIsEscaped(t *testing.T) {
 	}
 	if !strings.Contains(html, "&lt;script&gt;") || !strings.Contains(html, "&lt;img") {
 		t.Fatal("hostile result was not visibly escaped")
+	}
+	if !strings.Contains(html, "Read from:") || !strings.Contains(html, "device-reported read at 2026-12-29 00:00:00 UTC") || !strings.Contains(html, "Administrator required: no") || !strings.Contains(html, "&lt;script&gt;fake source") {
+		t.Fatal("per-check provenance was not shown as escaped source, device-reported time, and admin requirement")
+	}
+	if !strings.Contains(html, "deletion waits until that user signs in") || !strings.Contains(html, "chaukas cleanup") {
+		t.Fatal("Windows delayed cleanup and immediate cleanup command were not shown")
 	}
 }
 
@@ -129,7 +135,7 @@ func TestAuditPDFRequiresLocalSessionAndIsEncrypted(t *testing.T) {
 	}
 	result := audit.Result{Version: audit.ProtocolVersion, Hostname: `<script>alert(1)</script>`, OS: "Linux", Privilege: "normal", Checks: make([]audit.Check, 0, audit.FixedCheckCount)}
 	for _, id := range []string{"os_release", "update_metadata", "support_status", "automatic_updates", "admin_accounts", "unused_accounts", "ssh_settings", "listening_ports", "disk_encryption", "firewall", "screen_lock", "shares", "selected_services"} {
-		result.Checks = append(result.Checks, audit.Check{ID: id, Status: "could_not_check", Detail: "not checked"})
+		result.Checks = append(result.Checks, audit.Check{ID: id, Status: "could_not_check", Detail: "not checked", Source: "fake test source", ReadAt: time.Now().UTC()})
 	}
 	if err := store.Append(audit.Pending{ID: "0123456789abcdef", Result: result, Received: time.Now()}); err != nil {
 		t.Fatal(err)

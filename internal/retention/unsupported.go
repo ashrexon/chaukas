@@ -14,3 +14,4 @@ func (unsupportedManager) Schedule(string, time.Time) error {
 	return errors.New("automatic result deletion is not supported on this host operating system")
 }
 func (unsupportedManager) Cancel(string) error { return nil }
+func (unsupportedManager) CancelAll() error    { return nil }

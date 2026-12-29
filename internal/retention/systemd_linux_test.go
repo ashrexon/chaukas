@@ -97,6 +97,71 @@ func TestSystemdScheduleFailureRemovesOnlyItsUnitFiles(t *testing.T) {
 	}
 }
 
+func TestCancelAllRemovesOnlyExactChaukasExpiryUnits(t *testing.T) {
+	unitDir := t.TempDir()
+	name := "chaukas-expire-0123456789abcdef"
+	for _, file := range []string{name + ".timer", name + ".service", "chaukas-expire-ABCDEF0123456789.timer", "other-app.timer"} {
+		if err := os.WriteFile(filepath.Join(unitDir, file), []byte("fake unit"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls [][]string
+	manager := &systemdManager{
+		unitDir:   unitDir,
+		systemctl: "/usr/bin/systemctl",
+		run: func(_ string, args ...string) error {
+			calls = append(calls, append([]string(nil), args...))
+			return nil
+		},
+	}
+	if err := manager.CancelAll(); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{name + ".timer", name + ".service"} {
+		if _, err := os.Lstat(filepath.Join(unitDir, file)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("exact Chaukas unit remains: %s (%v)", file, err)
+		}
+	}
+	for _, file := range []string{"chaukas-expire-ABCDEF0123456789.timer", "other-app.timer"} {
+		if _, err := os.Stat(filepath.Join(unitDir, file)); err != nil {
+			t.Errorf("unrelated unit was removed: %s (%v)", file, err)
+		}
+	}
+	joined := make([]string, len(calls))
+	for i, call := range calls {
+		joined[i] = strings.Join(call, " ")
+	}
+	if len(calls) != 3 || !strings.Contains(joined[0], "disable --now "+name+".timer") || !strings.Contains(joined[1], "stop "+name+".service") || !strings.Contains(joined[2], "daemon-reload") {
+		t.Fatalf("bulk cleanup did not stop exact tasks and reload systemd: %#v", calls)
+	}
+}
+
+func TestCancelAllRefusesMalformedAndSymlinkUnits(t *testing.T) {
+	if !validExpiryUnit("chaukas-expire-0123456789abcdef") || validExpiryUnit("chaukas-expire-0123456789ABCDEF") || validExpiryUnit("chaukas-expire-0123456789abcdeg") || validExpiryUnit("chaukas-expire-0123456789abcde") {
+		t.Fatal("expiry unit matcher accepted a noncanonical task name")
+	}
+	unitDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "unrelated.service")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(unitDir, "chaukas-expire-0123456789abcdef.service")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	called := false
+	manager := &systemdManager{unitDir: unitDir, systemctl: "/usr/bin/systemctl", run: func(_ string, _ ...string) error { called = true; return nil }}
+	if err := manager.CancelAll(); err == nil {
+		t.Fatal("symlinked Chaukas unit was accepted")
+	}
+	if called {
+		t.Fatal("systemctl was run for a symlinked unit")
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("target of the unit symlink was touched: %v", err)
+	}
+}
+
 func TestSystemdUserTimerDeletesFakeDataWhenEnabled(t *testing.T) {
 	if os.Getenv("CHAUKAS_TEST_SYSTEMD") != "1" {
 		t.Skip("set CHAUKAS_TEST_SYSTEMD=1 to exercise the current user systemd manager")

@@ -46,7 +46,7 @@ func main() {
 	}
 	fmt.Println("Chaukas Windows one-run check. No install, service, startup entry, listener, or local result file is created.")
 	fmt.Printf("Run privilege: %s\n", privilege)
-	fmt.Println("The fixed checks below read only named Windows metadata; account and program names, Wi-Fi name, and files are not uploaded.")
+	fmt.Println("The fixed checks below read only the named Windows metadata. No passwords, personal document contents, or browsing history are read or sent; the list says exactly which counts and settings are sent.")
 	for _, line := range windowsagent.ReadPlan {
 		fmt.Println(" -", line)
 	}

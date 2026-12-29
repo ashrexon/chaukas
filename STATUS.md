@@ -14,6 +14,36 @@ Updated: 2026-12-29
 - Captured 67 real browser screens in English and 67 in Hindi using fake “Sample Office” answers. The screenshots cover setup, each question in both modes, expanded proof controls, saved/resume, and quick/full result. They are under `screenshots/`.
 - M2 completed the approved permission-gated hub and Linux agent scope. M3 adds the approved Windows agent and native Windows CI. Network discovery remains gated.
 
+## Milestone 4: supervised pilot preparation
+
+- Added the complete pilot instructions and written owner-permission text in `PILOT.md` for exactly one Ubuntu PC and one Windows 11 PC.
+- Reviewed all 12 Windows checks for Server, Windows 10/11 Home and Pro, third-party antivirus registration, and localized display names. Windows client classification uses stable product/edition identifiers; unknown editions, unsupported Server builds, missing data, and unavailable policy sources remain `could_not_check` with a reason.
+- Every result carries a fixed source description, device-reported per-check read time, and a fixed Administrator-required label. The hub and encrypted PDF show those fields.
+- The Windows pre-consent screen lists the full local read scope and the fields sent. The one-run agents do not read or send passwords, personal document contents, or browsing history.
+- Update status is `could_not_check` even when a local hotfix is listed because that does not establish that no updates are pending. Windows 10 22H2 support is `could_not_check` because the offline check cannot verify ESU enrollment. Antivirus registration is not a health verdict.
+- Added `chaukas cleanup`: it cancels this user's Chaukas expiry tasks, removes the private data directory, and deletes registered external Chaukas result/report files. It does not delete downloaded PDFs, copied executables, backups, or snapshots. Windows scheduled cleanup waits until the owning user signs in; the command deletes immediately.
+- No network discovery, public release, or repository visibility change was made.
+
+### Windows fake-output-only coverage
+
+These checks exercise synthetic helper inputs, not the named Windows editions or products in a physical lab:
+
+- `TestWindowsFakeOutputProfilesAcrossServerHomeProAndLocale`: Server 2025/2022, Windows 10 Home/Pro, Windows 11 Home/Pro, and a French Pro display label. It covers all 12 checks and verifies provenance/admin labels. The synthetic AV output contains only a registration count/state; it does not identify a vendor or prove that any antivirus is healthy.
+- `TestAdministratorOnlyWindowsSourcesAreNotQueriedForNormalUser`: confirms normal-user PowerShell omits antivirus and BitLocker queries, Server omits the unsupported Security Center query, and the firewall check returns before querying without elevation.
+- `TestSupportedVersionUsesDatedOfflineLifecycleCatalog`: Server 2016/2019/2022/2025, Windows 10 Home/Pro with unknown ESU enrollment, Windows 11 Home/Pro, unknown edition/product type, unsupported Server build, and stale catalog.
+- `TestWindowsFakeUnavailableOutputsNeverBecomePasses`, `TestWindowsThirdPartyAntivirusRegistrationIsNotAHealthVerdict`, and `TestRemoteDesktopUnknownWindowsClientEditionIsNotObservedAsEnabled`: missing/denied output, no Security Center registration, unsupported Server AV, Windows Home, and unknown RDP edition.
+- `TestDecodeSystemFactsAcceptsInvariantFakeOutputAndRejectsBadOutput`, `TestResolvedBuiltInAdministratorNameAllowsLocalizedWindows`, and `TestWindowsMetadataCatalogCoversEveryFixedCheck`: synthetic PowerShell JSON, localized built-in group labels, bounds, and check/source/admin map completeness.
+- `TestCancelAllRemovesOnlyExactChaukasExpiryUnits` and `TestCancelAllRefusesMalformedAndSymlinkUnits` use fake systemctl calls and temporary unit files. Native Windows Task Scheduler cleanup is separately tested in CI; no Windows 10/11 physical machine has been tested.
+
+### M4 verification
+
+- Local Go 1.27.5 `go test -p 1 -count=1 ./...`: PASS. `go vet ./...`: PASS. Windows amd64 `go vet ./...`, `go build ./...`, and cross-compilation of the Windows agent, app, hub UI, and retention test binaries: PASS. Native Windows tests are delegated to the Windows CI runner.
+- Immediate cleanup smoke output with a temporary XDG config directory and fake data/report: `Deleted Chaukas data and this user's scheduled cleanup tasks.` Assertions passed: app data removed, registered fake report removed, unrelated owner file preserved. `go test -v -p 1 ./internal/app -run '^TestCleanupCommand'`: PASS for task-cancel success, task-cancel failure reporting, and invalid-argument safety. No real user data or task was touched.
+- Local Go 1.27.5 `go test -p 1 -race -count=1 ./...`: PASS, including the web package. The earlier parallel timing timeout did not recur with the serial verification command.
+- Native Windows Actions for this commit: pending the private push below; fake-profile cases have only been cross-compiled locally so far.
+- Not tested on the real pilot Ubuntu and Windows 11 PCs yet: their actual registry/OS policy, third-party antivirus, login-delayed cleanup, owner permission flow, and comparison against Settings. Those are the supervised pilot's manual checks.
+- Not tested: a real Windows task remaining past deadline while powered off and then running after the owner logs in. CI inspects the persistent task configuration and manually fires its action; it cannot simulate that physical power-off/login sequence.
+
 ## Milestone 1 verification
 
 - `go test ./...`: passed on Ubuntu 22.04.5 LTS with Go 1.27.5.

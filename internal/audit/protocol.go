@@ -30,9 +30,12 @@ const (
 )
 
 type Check struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
+	ID            string    `json:"id"`
+	Status        string    `json:"status"`
+	Detail        string    `json:"detail,omitempty"`
+	Source        string    `json:"source"`
+	ReadAt        time.Time `json:"read_at"`
+	AdminRequired bool      `json:"admin_required"`
 }
 
 // Result is an untrusted wire object. Its fields are validated before use.
@@ -226,6 +229,12 @@ func ValidateResult(r Result) error {
 		if !validText(c.Detail, MaxTextBytes) {
 			return errors.New("invalid check detail")
 		}
+		if !validText(c.Source, 256) || c.Source == "" || c.ReadAt.IsZero() {
+			return errors.New("check is missing source or read time")
+		}
+		if c.AdminRequired != CheckRequiresAdmin(r.OS, c.ID) {
+			return errors.New("check has incorrect administrator-requirement metadata")
+		}
 	}
 	for _, id := range expected {
 		if !seen[id] {
@@ -233,6 +242,19 @@ func ValidateResult(r Result) error {
 		}
 	}
 	return nil
+}
+
+// CheckRequiresAdmin is the fixed per-platform permission label shown with every check.
+func CheckRequiresAdmin(osLabel, id string) bool {
+	if !strings.HasPrefix(strings.ToLower(osLabel), "windows") {
+		return false
+	}
+	switch id {
+	case "antivirus", "firewall", "disk_encryption", "accounts", "password_lock_policy", "shares":
+		return true
+	default:
+		return false
+	}
 }
 
 var fixedCheckIDs = []string{"os_release", "update_metadata", "support_status", "automatic_updates", "admin_accounts", "unused_accounts", "ssh_settings", "listening_ports", "disk_encryption", "firewall", "screen_lock", "shares", "selected_services"}

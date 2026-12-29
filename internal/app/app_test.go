@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 
 	pdfjet "github.com/edragoev1/pdfjet/v9/src"
 
+	"github.com/ashrexon/chaukas/internal/manageddata"
 	"github.com/ashrexon/chaukas/internal/model"
 	"github.com/ashrexon/chaukas/internal/questionnaire"
 	"github.com/ashrexon/chaukas/internal/securestore"
@@ -48,6 +50,9 @@ func TestAskChoiceMapsAllFiveAnswers(t *testing.T) {
 
 func TestRunHindiCheckupSavesEncryptedEvidenceAndPDF(t *testing.T) {
 	dir := t.TempDir()
+	configDir := filepath.Join(dir, "config")
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	t.Setenv("APPDATA", configDir)
 	imagePath := filepath.Join(dir, "selected-proof.png")
 	if err := writeTinyPNG(imagePath); err != nil {
 		t.Fatal(err)
@@ -132,6 +137,112 @@ func TestRunHindiCheckupSavesEncryptedEvidenceAndPDF(t *testing.T) {
 
 	if err := Run([]string{"run", "--lang", "hi", "--data", dataPath, "--pdf", pdfPath}, strings.NewReader(""), &stdout, &stderr, func(bool) (string, error) { return integrationPassphrase, nil }); err == nil {
 		t.Fatal("run replaced an existing checkup")
+	}
+}
+
+func TestCleanupCommandDeletesManagedDataAndTasksImmediately(t *testing.T) {
+	configDir := t.TempDir()
+	root := filepath.Join(configDir, "Chaukas")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "default-checkup.enc"), []byte("fake encrypted data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	externalDir := t.TempDir()
+	external := filepath.Join(externalDir, "fake-report.pdf")
+	if err := os.WriteFile(external, []byte("fake encrypted PDF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manageddata.Register(configDir, external); err != nil {
+		t.Fatal(err)
+	}
+	untouched := filepath.Join(externalDir, "owner-notes.txt")
+	if err := os.WriteFile(untouched, []byte("not Chaukas data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	var output bytes.Buffer
+	if err := runCleanupAt(nil, configDir, func() error { called = true; return nil }, &output); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("expiry-task cleanup was not called before the data directory was removed")
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("Chaukas data directory still exists: %v", err)
+	}
+	if _, err := os.Lstat(external); !os.IsNotExist(err) {
+		t.Fatalf("tracked external Chaukas file still exists: %v", err)
+	}
+	if data, err := os.ReadFile(untouched); err != nil || string(data) != "not Chaukas data" {
+		t.Fatalf("cleanup changed an untracked file: %q, %v", data, err)
+	}
+	if output.String() != "Deleted Chaukas data and this user's scheduled cleanup tasks.\n" {
+		t.Fatalf("unexpected cleanup result: %q", output.String())
+	}
+}
+
+func TestCleanupCommandReportsTaskFailureAfterDeletingData(t *testing.T) {
+	configDir := t.TempDir()
+	root := filepath.Join(configDir, "Chaukas")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sample.enc"), []byte("fake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err := runCleanupAt(nil, configDir, func() error { return errors.New("fake scheduler unavailable") }, &output)
+	if err == nil || !strings.Contains(output.String(), "fake scheduler unavailable") {
+		t.Fatalf("scheduler failure was hidden: error=%v output=%q", err, output.String())
+	}
+	if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
+		t.Fatalf("local data remained after task cancellation failed: %v", statErr)
+	}
+}
+
+func TestCleanupCommandRejectsArgumentsBeforeDeleting(t *testing.T) {
+	configDir := t.TempDir()
+	root := filepath.Join(configDir, "Chaukas")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	var output bytes.Buffer
+	err := runCleanupAt([]string{"all"}, configDir, func() error { called = true; return nil }, &output)
+	if err == nil || called {
+		t.Fatalf("cleanup accepted arguments or ran tasks: err=%v called=%t", err, called)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("invalid cleanup command removed data: %v", err)
+	}
+}
+
+func TestHubDoesNotTrackAnInvalidExistingUserFile(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	t.Setenv("APPDATA", configDir)
+	dataPath := filepath.Join(t.TempDir(), "not-a-chaukas-audit.enc")
+	original := []byte("fake unrelated user file")
+	if err := os.WriteFile(dataPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err := Run([]string{"hub", "--data", dataPath, "--no-open"}, strings.NewReader(""), &output, &output, func(confirm bool) (string, error) {
+		if confirm {
+			t.Fatal("existing file was treated as a new Chaukas audit")
+		}
+		return integrationPassphrase, nil
+	})
+	if err == nil {
+		t.Fatal("hub accepted an unrelated fake encrypted file")
+	}
+	if data, readErr := os.ReadFile(dataPath); readErr != nil || !bytes.Equal(data, original) {
+		t.Fatalf("invalid custom file was changed: %q, %v", data, readErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(configDir, "Chaukas", ".managed-files.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("invalid custom file was registered for destructive cleanup: %v", statErr)
 	}
 }
 

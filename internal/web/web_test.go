@@ -242,7 +242,8 @@ func TestTemplateEscapesOwnerTextAndSetsBrowserGuards(t *testing.T) {
 
 func TestQuickCheckBackSaveResumeAndUncoveredResult(t *testing.T) {
 	dataPath := filepath.Join(t.TempDir(), "checkup.enc")
-	server, address, err := Start(Config{DataPath: dataPath})
+	trackedPath := ""
+	server, address, err := Start(Config{DataPath: dataPath, TrackDataPath: func(path string) error { trackedPath = path; return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +258,9 @@ func TestQuickCheckBackSaveResumeAndUncoveredResult(t *testing.T) {
 	home.Body.Close()
 	token := findInputValue(t, string(homeHTML), "csrf")
 	postForm(t, client, address, "/start", url.Values{"csrf": {token}, "language": {"en"}, "mode": {"quick"}, "office": {"Sample Office"}, "day": {"2026-12-29"}, "passphrase": {testPassphrase}, "passphrase_again": {testPassphrase}})
+	if trackedPath != dataPath {
+		t.Fatalf("new encrypted file was saved without registering its cleanup path: %q", trackedPath)
+	}
 	question, err := client.Get(address + "question")
 	if err != nil {
 		t.Fatal(err)

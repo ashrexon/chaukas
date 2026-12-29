@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -198,6 +199,135 @@ func (m *systemdManager) Cancel(dataPath string) error {
 		return err
 	}
 	return m.runner()(systemctl, "--user", "daemon-reload")
+}
+
+func (m *systemdManager) CancelAll() error {
+	dir := m.unitDir
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		dir = filepath.Join(base, "systemd", "user")
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("systemd user unit directory is not a real directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	timers, services := map[string]bool{}, map[string]bool{}
+	var failures []error
+	invalid := map[string]bool{}
+	for _, entry := range entries {
+		name := entry.Name()
+		var base, ext string
+		switch {
+		case strings.HasSuffix(name, ".timer") && validExpiryUnit(strings.TrimSuffix(name, ".timer")):
+			base, ext = strings.TrimSuffix(name, ".timer"), ".timer"
+		case strings.HasSuffix(name, ".service") && validExpiryUnit(strings.TrimSuffix(name, ".service")):
+			base, ext = strings.TrimSuffix(name, ".service"), ".service"
+		default:
+			continue
+		}
+		info, statErr := os.Lstat(filepath.Join(dir, name))
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			invalid[base] = true
+			failures = append(failures, fmt.Errorf("refuse non-regular or unavailable unit file %s", name))
+			continue
+		}
+		switch ext {
+		case ".timer":
+			timers[base] = true
+		case ".service":
+			services[base] = true
+		}
+	}
+	seen := map[string]bool{}
+	for name := range timers {
+		seen[name] = true
+	}
+	for name := range services {
+		seen[name] = true
+	}
+	for name := range invalid {
+		delete(seen, name)
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return errors.Join(failures...)
+	}
+	systemctl := m.systemctl
+	if systemctl == "" {
+		systemctl = trustedSystemBinary("/usr/bin/systemctl", "/bin/systemctl")
+		if systemctl == "" {
+			return errors.New("a trusted systemctl is required to cancel Chaukas expiry tasks")
+		}
+	}
+	changed := false
+	for _, name := range names {
+		canRemove := true
+		if timers[name] {
+			if err := m.runner()(systemctl, "--user", "disable", "--now", name+".timer"); err != nil {
+				failures = append(failures, fmt.Errorf("disable %s.timer: %w", name, err))
+				canRemove = false
+			}
+		}
+		if services[name] {
+			if err := m.runner()(systemctl, "--user", "stop", name+".service"); err != nil {
+				failures = append(failures, fmt.Errorf("stop %s.service: %w", name, err))
+				canRemove = false
+			}
+		}
+		if !canRemove {
+			continue
+		}
+		for _, ext := range []string{".timer", ".service"} {
+			path := filepath.Join(dir, name+ext)
+			info, statErr := os.Lstat(path)
+			if statErr == nil && (!info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+				failures = append(failures, fmt.Errorf("refuse to remove non-regular unit file %s", filepath.Base(path)))
+				continue
+			}
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				failures = append(failures, fmt.Errorf("inspect %s: %w", filepath.Base(path), statErr))
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failures = append(failures, fmt.Errorf("remove %s: %w", filepath.Base(path), err))
+			} else if err == nil {
+				changed = true
+			}
+		}
+	}
+	if changed {
+		if err := m.runner()(systemctl, "--user", "daemon-reload"); err != nil {
+			failures = append(failures, fmt.Errorf("reload systemd user units: %w", err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func validExpiryUnit(name string) bool {
+	const prefix = "chaukas-expire-"
+	if !strings.HasPrefix(name, prefix) || len(name) != len(prefix)+16 {
+		return false
+	}
+	suffix := strings.TrimPrefix(name, prefix)
+	decoded, err := hex.DecodeString(suffix)
+	return err == nil && hex.EncodeToString(decoded) == suffix
 }
 
 func (m *systemdManager) runner() func(string, ...string) error {

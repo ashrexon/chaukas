@@ -18,9 +18,11 @@ import (
 
 	"github.com/ashrexon/chaukas/internal/evidence"
 	"github.com/ashrexon/chaukas/internal/hubui"
+	"github.com/ashrexon/chaukas/internal/manageddata"
 	"github.com/ashrexon/chaukas/internal/model"
 	"github.com/ashrexon/chaukas/internal/questionnaire"
 	"github.com/ashrexon/chaukas/internal/report"
+	"github.com/ashrexon/chaukas/internal/retention"
 	"github.com/ashrexon/chaukas/internal/securestore"
 	"github.com/ashrexon/chaukas/internal/web"
 )
@@ -50,6 +52,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, passwordPromp
 			return errors.New("hidden passphrase prompt is unavailable")
 		}
 		return runHub(args[1:], stdout, stderr, passwordPrompt)
+	case "cleanup":
+		return runCleanup(args[1:], stdout)
 	default:
 		writeUsage(stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -63,6 +67,7 @@ func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  chaukas report [--data PATH] [--out PATH]")
 	fmt.Fprintln(w, "  chaukas web [--data PATH] [--no-open]")
 	fmt.Fprintln(w, "  chaukas hub [--data PATH] [--no-open]")
+	fmt.Fprintln(w, "  chaukas cleanup  # immediately delete Chaukas data and this user's expiry tasks")
 	fmt.Fprintln(w, "  chaukas-agent  # separate one-run Linux client; never install it")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "The questionnaire asks questions only. The approved Linux agent reads fixed local metadata; Chaukas does not scan a network.")
@@ -88,6 +93,10 @@ func runHub(args []string, stdout, stderr io.Writer, passwordPrompt PasswordProm
 		}
 	}
 	dataPath = filepath.Clean(dataPath)
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
 	confirm := false
 	if _, err := os.Stat(dataPath); errors.Is(err, os.ErrNotExist) {
 		confirm = true
@@ -104,6 +113,10 @@ func runHub(args []string, stdout, stderr io.Writer, passwordPrompt PasswordProm
 	server, address, err := hubui.Start(hubui.Config{DataPath: dataPath, Passphrase: passphrase, Open: !*noOpen})
 	if err != nil {
 		return err
+	}
+	if err := manageddata.Register(configDir, dataPath); err != nil {
+		closeErr := server.Close()
+		return errors.Join(fmt.Errorf("register audit data for cleanup: %w", err), closeErr)
 	}
 	defer server.Close()
 	fmt.Fprintf(stdout, "Chaukas audit hub is open at %s\nEncrypted audit data path: %s\n", address, dataPath)
@@ -136,7 +149,11 @@ func runWeb(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	dataPath = filepath.Clean(dataPath)
-	server, address, err := web.Start(web.Config{DataPath: dataPath, Open: !*noOpen})
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	server, address, err := web.Start(web.Config{DataPath: dataPath, Open: !*noOpen, TrackDataPath: func(path string) error { return manageddata.Register(configDir, path) }})
 	if err != nil {
 		return err
 	}
@@ -174,6 +191,19 @@ func runCheckup(args []string, stdin io.Reader, stdout, stderr io.Writer, passwo
 		return fmt.Errorf("%s already exists; use `report` to export it or choose another --data path", dataPath)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err := requireAbsentOutput(pdfPath); err != nil {
+		return err
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	if err := manageddata.Register(configDir, dataPath); err != nil {
+		return fmt.Errorf("register checkup data for cleanup: %w", err)
+	}
+	if err := manageddata.Register(configDir, pdfPath); err != nil {
+		return fmt.Errorf("register PDF report for cleanup: %w", err)
 	}
 
 	reader := bufio.NewReader(stdin)
@@ -288,6 +318,9 @@ func exportReport(args []string, stdout io.Writer, passwordPrompt PasswordPrompt
 	if samePath(dataPath, pdfPath) {
 		return errors.New("checkup data and PDF report must use different paths")
 	}
+	if err := requireAbsentOutput(pdfPath); err != nil {
+		return err
+	}
 	passphrase, err := passwordPrompt(false)
 	if err != nil {
 		return err
@@ -304,6 +337,16 @@ func exportReport(args []string, stdout io.Writer, passwordPrompt PasswordPrompt
 	}
 	if err := validateAssessment(assessment); err != nil {
 		return err
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	if err := manageddata.Register(configDir, dataPath); err != nil {
+		return fmt.Errorf("register checkup data for cleanup: %w", err)
+	}
+	if err := manageddata.Register(configDir, pdfPath); err != nil {
+		return fmt.Errorf("register PDF report for cleanup: %w", err)
 	}
 	if err := report.WritePDF(pdfPath, assessment, passphrase); err != nil {
 		return err
@@ -338,7 +381,7 @@ func defaultDataPath(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find private app data directory: %w", err)
 	}
-	appDir := filepath.Join(configDir, "Chaukas")
+	appDir := manageddata.AppDir(configDir)
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		return "", err
 	}
@@ -348,6 +391,39 @@ func defaultDataPath(name string) (string, error) {
 		}
 	}
 	return filepath.Join(appDir, name), nil
+}
+
+func requireAbsentOutput(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s already exists; choose a new output path", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func runCleanup(args []string, stdout io.Writer) error {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	return runCleanupAt(args, configDir, retention.CancelAllTasks, stdout)
+}
+
+func runCleanupAt(args []string, configDir string, cancelTasks func() error, stdout io.Writer) error {
+	if len(args) != 0 {
+		return errors.New("cleanup does not accept arguments")
+	}
+	return cleanupData(configDir, cancelTasks, stdout)
+}
+
+func cleanupData(configDir string, cancelTasks func() error, stdout io.Writer) error {
+	if err := manageddata.Cleanup(configDir, cancelTasks); err != nil {
+		fmt.Fprintf(stdout, "Chaukas cleanup was incomplete: %v\n", err)
+		return err
+	}
+	fmt.Fprintln(stdout, "Deleted Chaukas data and this user's scheduled cleanup tasks.")
+	return nil
 }
 
 func samePath(a, b string) bool {

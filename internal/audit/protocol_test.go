@@ -20,10 +20,14 @@ import (
 func validResult() Result {
 	checks := make([]Check, 0, len(fixedCheckIDs))
 	for _, id := range fixedCheckIDs {
-		checks = append(checks, Check{ID: id, Status: "could_not_check", Detail: "Test fixture: not assessed."})
+		checks = append(checks, fixtureCheck(id, "could_not_check", "Test fixture: not assessed."))
 	}
-	checks[0] = Check{ID: "os_release", Status: "observed", Detail: "Debian 12"}
+	checks[0] = fixtureCheck("os_release", "observed", "Debian 12")
 	return Result{Version: ProtocolVersion, Hostname: "<script>alert(1)</script>", OS: "Debian GNU/Linux", Privilege: "normal", Checks: checks}
+}
+
+func fixtureCheck(id, status, detail string) Check {
+	return Check{ID: id, Status: status, Detail: detail, Source: "fake test source", ReadAt: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)}
 }
 
 func TestInviteExpiresAndCanBeConsumedOnce(t *testing.T) {
@@ -184,13 +188,15 @@ func TestResultStrictValidationAndLimits(t *testing.T) {
 func TestWindowsResultUsesItsFixedCatalog(t *testing.T) {
 	checks := make([]Check, 0, len(fixedWindowsCheckIDs))
 	for _, id := range fixedWindowsCheckIDs {
-		checks = append(checks, Check{ID: id, Status: "could_not_check", Detail: "Administrator access is required."})
+		item := fixtureCheck(id, "could_not_check", "Administrator access is required.")
+		item.AdminRequired = CheckRequiresAdmin("Windows", id)
+		checks = append(checks, item)
 	}
 	result := Result{Version: ProtocolVersion, Hostname: "OFFICE-PC", OS: "Windows 11", Privilege: "normal", Checks: checks}
 	if err := ValidateResult(result); err != nil {
 		t.Fatalf("Windows fixed catalog rejected: %v", err)
 	}
-	result.Checks = append(result.Checks, Check{ID: "selected_services", Status: "could_not_check"})
+	result.Checks = append(result.Checks, fixtureCheck("selected_services", "could_not_check", "not checked"))
 	if err := ValidateResult(result); err == nil {
 		t.Fatal("mixed Windows/Linux catalogs accepted")
 	}
@@ -201,6 +207,20 @@ func TestResultRejectsBidirectionalHostnameControls(t *testing.T) {
 	result.Hostname = "OFFICE-\u202ePC"
 	if err := ValidateResult(result); err == nil {
 		t.Fatal("bidirectional override in hostname accepted")
+	}
+}
+
+func TestResultRequiresPerCheckSourceAndReadTime(t *testing.T) {
+	for _, mutate := range []func(*Check){
+		func(check *Check) { check.Source = "" },
+		func(check *Check) { check.ReadAt = time.Time{} },
+		func(check *Check) { check.Source = strings.Repeat("x", 257) },
+	} {
+		result := validResult()
+		mutate(&result.Checks[0])
+		if err := ValidateResult(result); err == nil {
+			t.Fatal("result without bounded per-check provenance was accepted")
+		}
 	}
 }
 

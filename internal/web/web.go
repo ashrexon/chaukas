@@ -33,8 +33,9 @@ const (
 )
 
 type Config struct {
-	DataPath string
-	Open     bool
+	DataPath      string
+	Open          bool
+	TrackDataPath func(string) error
 }
 
 type session struct {
@@ -48,12 +49,13 @@ type session struct {
 }
 
 type Server struct {
-	mu       sync.Mutex
-	sessions map[string]*session
-	dataPath string
-	host     string
-	origin   string
-	server   *http.Server
+	mu            sync.Mutex
+	sessions      map[string]*session
+	dataPath      string
+	trackDataPath func(string) error
+	host          string
+	origin        string
+	server        *http.Server
 }
 
 type screenData struct {
@@ -110,10 +112,11 @@ func Start(cfg Config) (*Server, string, error) {
 	address := listener.Addr().(*net.TCPAddr)
 	host := net.JoinHostPort("127.0.0.1", strconv.Itoa(address.Port))
 	instance := &Server{
-		sessions: make(map[string]*session),
-		dataPath: cfg.DataPath,
-		host:     host,
-		origin:   "http://" + host,
+		sessions:      make(map[string]*session),
+		dataPath:      cfg.DataPath,
+		trackDataPath: cfg.TrackDataPath,
+		host:          host,
+		origin:        "http://" + host,
 	}
 	instance.server = &http.Server{
 		Handler:           instance,
@@ -411,6 +414,12 @@ func (s *Server) resumeCheckup(w http.ResponseWriter, current *session, r *http.
 		s.home(w, current, "The saved checkup is damaged or has an unsupported format.")
 		return
 	}
+	if s.trackDataPath != nil {
+		if err := s.trackDataPath(s.dataPath); err != nil {
+			s.home(w, current, "Could not register this saved checkup for cleanup.")
+			return
+		}
+	}
 	current.assessment = draft.Assessment
 	current.passphrase = passphrase
 	current.active = true
@@ -654,6 +663,11 @@ func (s *Server) pdf(w http.ResponseWriter, current *session) {
 }
 
 func (s *Server) save(current *session) error {
+	if s.trackDataPath != nil {
+		if err := s.trackDataPath(s.dataPath); err != nil {
+			return fmt.Errorf("register the checkup for cleanup: %w", err)
+		}
+	}
 	plain, err := json.Marshal(savedDraft{Version: 1, CurrentPage: current.index, Assessment: current.assessment})
 	if err != nil {
 		return err
