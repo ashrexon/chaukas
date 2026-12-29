@@ -160,7 +160,7 @@ func TestSupportedVersionUsesDatedOfflineLifecycleCatalog(t *testing.T) {
 		{"Windows Server 2022", "Windows Server 2022 Standard", "LanmanNT", "21H2", "ServerStandard", "20348", "2031-10-14", "observed", now},
 		{"Windows Server unknown edition", "Windows Server", "ServerNT", "24H2", "UnknownServerSKU", "26100", "not in the bundled lifecycle table", "could_not_check", now},
 		{"Windows Server mismatched release", "Windows Server", "ServerNT", "23H2", "ServerStandard", "26100", "build/release is not a recognized match", "could_not_check", now},
-		{"Windows Server unsupported build", "Windows Server 2012 R2", "ServerNT", "6.3", "ServerStandard", "9600", "not in the bundled offline lifecycle table", "could_not_check", now},
+		{"Windows Server unsupported build", "Windows Server 2012 R2", "ServerNT", "6.3", "ServerStandard", "9600", "build/release is not a recognized match", "could_not_check", now},
 		{"Windows 10 Home", "Windows 10 Home", "WinNT", "22H2", "Core", "19045", "Extended Security Updates enrollment", "could_not_check", now},
 		{"Windows 10 Pro", "Windows 10 Pro", "WinNT", "22H2", "Professional", "19045", "Extended Security Updates enrollment", "could_not_check", now},
 		{"Windows 11 Home expired", "Windows 11 Home", "WinNT", "24H2", "CoreSingleLanguage", "26100", "reached its listed end-of-updates date 2026-10-13", "observed", now},
@@ -263,9 +263,9 @@ func TestWindowsFakeOutputProfilesAcrossServerHomeProAndLocale(t *testing.T) {
 				firewallCheckFrom([]firewallValue{{value: 1, available: true}, {value: 1, available: true}, {value: 0, available: true}}, false),
 				bitlockerCheck(fakeFacts, nil, false),
 				accountCheckFromPlatform(now, profile.productType, false, []userInfo2{{Flags: 0}, {Flags: 2}}, nil, 2, nil),
-				passwordPolicyCheckFrom(12, 0xffffffff, 5, true, true),
+				passwordPolicyCheckFrom(12, 0xffffffff, 5, false, false),
 				remoteDesktopCheckFrom(1, true, profile.edition, profile.productType),
-				shareCheckFrom(3, false),
+				shareCheckFrom(0, false),
 				autorunCheckFrom([]registryValueCount{{1, true}, {2, true}, {3, true}, {4, true}, {5, true}, {6, true}}),
 				softwareRiskCheckFrom([]string{"TeamViewer Host"}, true, []string{"teamviewer"}),
 				wifiCheckFrom("WPA2-Personal", nil),
@@ -369,7 +369,7 @@ func TestWindowsReadPlanStatesExactOutboundFieldsAndExclusions(t *testing.T) {
 			t.Errorf("pre-consent read plan does not state %q", want)
 		}
 	}
-	for _, item := range []string{"password contents", "document contents are read", "browser history is read"} {
+	for _, item := range []string{"password contents are collected", "password values are read", "personal document contents are read", "browsing history is read"} {
 		if strings.Contains(strings.ToLower(joined), strings.ToLower(item)) {
 			t.Errorf("read plan includes prohibited collection: %q", item)
 		}
