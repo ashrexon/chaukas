@@ -513,13 +513,18 @@ func interfaces() []ifaceView {
 			case *net.IPAddr:
 				ip = value.IP
 			}
-			if ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsMulticast() {
+			if selectableInterfaceIP(ip) {
 				out = append(out, ifaceView{Name: item.Name, Address: ip.String()})
 			}
 		}
 	}
 	return out
 }
+
+func selectableInterfaceIP(ip net.IP) bool {
+	return ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast()
+}
+
 func interfaceHasAddress(want string) bool {
 	for _, entry := range interfaces() {
 		if entry.Address == want {

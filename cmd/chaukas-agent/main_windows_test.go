@@ -62,7 +62,9 @@ func TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener(t *testing.T) {
 	defer console.close()
 	var output bytes.Buffer
 	if err := readUntil(t, chunks, &output, "hidden input:"); err != nil {
-		t.Fatal(err)
+		var processState uint32
+		_ = windows.GetExitCodeProcess(console.process.Process, &processState)
+		t.Fatalf("%v; process state=%d; agent output=%s", err, processState, safeAgentOutput(output.String(), code))
 	}
 	time.Sleep(50 * time.Millisecond)
 	if _, err := console.input.WriteString(code + "\r"); err != nil {

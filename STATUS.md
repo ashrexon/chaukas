@@ -51,7 +51,8 @@ Updated: 2026-12-29
 - Fixed the Windows cleanup task to catch up after a missed deadline, made cancellation independent of a marker file, and made Keep state explicit in the UI.
 - Added attacker-review regression tests for spoofed system-root selection, missed deadlines, markerless cancellation, bidi hostname controls, and exact Task Scheduler root-path quoting.
 - Added a native Windows process test that runs the built agent in a pseudo-terminal, proves the invite stays hidden, verifies a single upload, checks no listener under the agent PID, waits for process exit, and confirms its working directory stays empty.
-- Added Windows native CI for the hub, agent process, full audit, Task Scheduler, administrator execution, and a temporary normal user. CI link: pending first run. Tested source commit: to be recorded after CI.
+- Added Windows native CI for the hub, agent process, full audit, Task Scheduler, administrator execution, and a temporary normal user.
+- The first Windows CI run passed the Windows agent package tests but caught Task Scheduler rejecting UTF-8 XML, the hub offering a link-local address, and POSIX mode assertions running on Windows. Those issues were corrected; the pseudo-terminal process test still needs native follow-up. First CI run: https://github.com/ashrexon/chaukas/actions/runs/52449953262 . Passing CI link and tested source commit: pending.
 
 ### M2 threat evidence table
 
@@ -71,6 +72,8 @@ Updated: 2026-12-29
 | Windows process exits once with no listener/state | `TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener` | Windows test binary compiles; native run pending CI |
 | Normal user privilege is accurate | `TestWindowsAgentPrivilegeMatchesCurrentToken` | Windows test binary compiles; native run pending CI |
 | Offline Windows release lifecycle is bounded | `TestSupportedVersionUsesDatedOfflineLifecycleCatalog` | Windows test binary compiles; native run pending CI |
+| Task Scheduler XML is Windows-readable and expiry executes | `TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent`, `TestWindowsThirtyDayTaskDeletesWhenTriggered`, `TestWindowsMissedDeadlineDeletesWhenSchedulerResumes` | UTF-16LE/BOM regression and Linux suite pass; corrected native run pending CI |
+| Hub interface picker excludes addresses its listener rejects | `TestSelectableInterfaceIPRejectsLinkLocalAndNonUnicastAddresses` | PASS, local Linux suite; native Windows audit run pending CI |
 
 ### Attacker review findings
 
@@ -92,6 +95,7 @@ Updated: 2026-12-29
 - `GOOS=windows GOARCH=amd64 go build ./...`: passed.
 - Windows-only test binaries for `internal/windowsagent`, `internal/retention`, `internal/hubui`, and `cmd/chaukas-agent` cross-compiled successfully. They have not yet run on native Windows; CI is required before M3 is complete.
 - Workflow YAML parsed locally and the required Windows end-to-end setting is enabled.
+- First pushed Windows Actions run: Linux passed; Windows exposed the issues listed above. Their fixes and the IoT lifecycle regression are in the next source commit; passing CI link and tested hash remain pending.
 
 ## Milestone 2
 

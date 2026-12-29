@@ -3,11 +3,13 @@ package retention
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/xml"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 func scheduledTaskName(userID, absolutePath string) string {
@@ -100,7 +102,14 @@ func scheduledTaskXML(userID, command, arguments, workDir string, deadline time.
 	if err != nil {
 		return nil, err
 	}
-	return append([]byte(xml.Header), data...), nil
+	utf8XML := append([]byte(`<?xml version="1.0" encoding="UTF-16"?>`+"\n"), data...)
+	units := utf16.Encode([]rune(string(utf8XML)))
+	encoded := make([]byte, 2+len(units)*2)
+	encoded[0], encoded[1] = 0xff, 0xfe
+	for index, unit := range units {
+		binary.LittleEndian.PutUint16(encoded[2+index*2:], unit)
+	}
+	return encoded, nil
 }
 
 func windowsQuoteArg(value string) string {

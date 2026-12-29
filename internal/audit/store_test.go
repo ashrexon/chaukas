@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,10 @@ func TestEncryptedStoreDeleteAndRetention(t *testing.T) {
 	if strings.Contains(string(data), "<script>") || strings.Contains(string(data), "Sample Office") {
 		t.Fatal("result plaintext found in encrypted store")
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("store mode: %v %v", info, err)
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("store mode: %v %v", info, err)
+		}
 	}
 	if err := s.SetKeepForever(true); err != nil {
 		t.Fatal(err)

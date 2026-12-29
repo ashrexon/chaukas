@@ -2,10 +2,12 @@ package retention
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/xml"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T) {
@@ -21,6 +23,14 @@ func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(data) < 2 || data[0] != 0xff || data[1] != 0xfe || len(data)%2 != 0 {
+		t.Fatalf("scheduled task XML is not UTF-16LE with a BOM: prefix=%x length=%d", data[:min(2, len(data))], len(data))
+	}
+	units := make([]uint16, (len(data)-2)/2)
+	for index := range units {
+		units[index] = binary.LittleEndian.Uint16(data[2+index*2:])
+	}
+	text := string(utf16.Decode(units))
 	var task struct {
 		XMLName   xml.Name `xml:"Task"`
 		Principal struct {
@@ -37,13 +47,13 @@ func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T)
 			WorkingDirectory string `xml:"Exec>WorkingDirectory"`
 		} `xml:"Actions"`
 	}
-	if err := xml.Unmarshal(data, &task); err != nil {
-		t.Fatalf("scheduled task XML is invalid: %v\n%s", err, data)
+	if err := xml.Unmarshal([]byte(strings.Replace(text, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)), &task); err != nil {
+		t.Fatalf("scheduled task XML is invalid: %v\n%s", err, text)
 	}
 	if task.XMLName.Local != "Task" || task.Principal.UserID != "S-1-5-21-1-2-3-1001" || task.Principal.LogonType != "S4U" || task.Principal.RunLevel != "LeastPrivilege" || !task.StartWhenAvailable || task.RepeatEvery != "P1D" || task.RepeatDuration != "" {
 		t.Fatalf("scheduled task security/lifetime fields are wrong: %+v", task)
 	}
-	if task.Action.Command != command || task.Action.WorkingDirectory != workDir || !strings.Contains(task.Action.Arguments, psEncodedLiteral(dataPath)) || !strings.Contains(task.Action.Arguments, psEncodedLiteral(markerPath)) || strings.Contains(task.Action.Arguments, dataPath) || !strings.Contains(task.Action.Arguments, "Schedule.Service") || !strings.Contains(string(data), deadline.Format(time.RFC3339)) {
+	if task.Action.Command != command || task.Action.WorkingDirectory != workDir || !strings.Contains(task.Action.Arguments, psEncodedLiteral(dataPath)) || !strings.Contains(task.Action.Arguments, psEncodedLiteral(markerPath)) || strings.Contains(task.Action.Arguments, dataPath) || !strings.Contains(task.Action.Arguments, "Schedule.Service") || !strings.Contains(text, deadline.Format(time.RFC3339)) {
 		t.Fatalf("scheduled task action did not safely preserve its exact file paths: %+v", task.Action)
 	}
 }

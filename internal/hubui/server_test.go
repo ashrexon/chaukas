@@ -260,3 +260,22 @@ func TestPermissionFormOpensOnlySelectedInterface(t *testing.T) {
 		t.Fatal("Delete now left audit state, listener, or retention task")
 	}
 }
+
+func TestSelectableInterfaceIPRejectsLinkLocalAndNonUnicastAddresses(t *testing.T) {
+	cases := []struct {
+		address string
+		want    bool
+	}{
+		{"192.0.2.10", true},
+		{"169.254.1.2", false},
+		{"fe80::1", false},
+		{"127.0.0.1", false},
+		{"0.0.0.0", false},
+		{"224.0.0.1", false},
+	}
+	for _, test := range cases {
+		if got := selectableInterfaceIP(net.ParseIP(test.address)); got != test.want {
+			t.Errorf("selectableInterfaceIP(%s) = %v, want %v", test.address, got, test.want)
+		}
+	}
+}

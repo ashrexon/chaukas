@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -107,10 +108,12 @@ func TestRunHindiCheckupSavesEncryptedEvidenceAndPDF(t *testing.T) {
 	if _, err := pdfjet.NewPDFReader().ReadWithPassword(pdfBytes, "wrong-mango-river-office"); err == nil {
 		t.Fatal("report opened with an incorrect passphrase")
 	}
-	if runtimeMode, err := os.Stat(dataPath); err != nil {
-		t.Fatal(err)
-	} else if runtimeMode.Mode().Perm() != 0o600 {
-		t.Fatalf("data file mode = %04o, want 0600", runtimeMode.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		if runtimeMode, err := os.Stat(dataPath); err != nil {
+			t.Fatal(err)
+		} else if runtimeMode.Mode().Perm() != 0o600 {
+			t.Fatalf("data file mode = %04o, want 0600", runtimeMode.Mode().Perm())
+		}
 	}
 
 	secondPDF := filepath.Join(dir, "private", "again.pdf")
