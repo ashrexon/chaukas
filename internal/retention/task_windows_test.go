@@ -73,12 +73,9 @@ func TestWindowsMissedDeadlineDeletesWhenSchedulerResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resume := exec.Command(schtasks, "/Run", "/TN", name)
-	resume.Dir = filepath.Dir(schtasks)
-	resume.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
-	if output, err := resume.CombinedOutput(); err != nil {
-		t.Fatalf("simulate Task Scheduler resuming after its missed deadline: %v (%s)", err, strings.TrimSpace(string(output)))
-	}
+	// Registration of the already-due, StartWhenAvailable task must let Task
+	// Scheduler run it without an explicit /Run command. This exercises its
+	// missed-trigger catch-up while the scheduler is active.
 	waitForWindowsDelete(t, path)
 	waitForTaskGone(t, name, schtasks)
 	assertNoWindowsRetentionMarker(t, path)
