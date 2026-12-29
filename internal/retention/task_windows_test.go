@@ -156,6 +156,15 @@ func TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing(t *testing.T) {
 	}
 }
 
+func TestWindowsTaskNotFoundRecognition(t *testing.T) {
+	if !taskNotFound([]byte("ERROR: The system cannot find the file specified.")) {
+		t.Fatal("missing Task Scheduler entry was not recognized")
+	}
+	if taskNotFound([]byte("ERROR: Access is denied.")) {
+		t.Fatal("access denial was incorrectly treated as an absent task")
+	}
+}
+
 func windowsTaskNameForTest(t *testing.T, path string) string {
 	t.Helper()
 	current, err := user.Current()

@@ -94,18 +94,53 @@ func (taskManager) Cancel(dataPath string) error {
 	}
 	jobDir := filepath.Join(configDir, "Chaukas", "retention")
 	markerFile := filepath.Join(jobDir, name+".scheduled")
-	windowsDir, systemDir, powershell, _, err := systemTools()
+	windowsDir, systemDir, _, schtasks, err := systemTools()
 	if err != nil {
 		return err
 	}
-	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile)))
-	command.Dir = systemDir
-	command.Env = safeSystemEnvironment(windowsDir, systemDir)
-	output, err := command.CombinedOutput()
+	query := exec.Command(schtasks, "/Query", "/TN", name)
+	query.Dir = systemDir
+	query.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err := query.CombinedOutput()
+	if err != nil {
+		if taskNotFound(output) {
+			if removeErr := os.Remove(markerFile); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return fmt.Errorf("could not remove the automatic deletion marker: %w", removeErr)
+			}
+			return nil
+		}
+		return fmt.Errorf("could not check automatic result deletion task: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	remove := exec.Command(schtasks, "/Delete", "/TN", name, "/F")
+	remove.Dir = systemDir
+	remove.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err = remove.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("could not cancel automatic result deletion: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
-	return nil
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		query := exec.Command(schtasks, "/Query", "/TN", name)
+		query.Dir = systemDir
+		query.Env = safeSystemEnvironment(windowsDir, systemDir)
+		output, err = query.CombinedOutput()
+		if err != nil {
+			if taskNotFound(output) {
+				if removeErr := os.Remove(markerFile); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					return fmt.Errorf("could not remove the automatic deletion marker: %w", removeErr)
+				}
+				return nil
+			}
+			return fmt.Errorf("could not verify automatic result deletion cancellation: %w (%s)", err, strings.TrimSpace(string(output)))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("Task Scheduler still lists the automatic result deletion task after cancellation")
+}
+
+func taskNotFound(output []byte) bool {
+	message := strings.ToLower(string(output))
+	return strings.Contains(message, "cannot find") || strings.Contains(message, "does not exist") || strings.Contains(message, "not found")
 }
 
 func systemTools() (windowsDir, systemDir, powershell, schtasks string, err error) {

@@ -59,20 +59,12 @@ func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T)
 	}
 }
 
-func TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker(t *testing.T) {
+func TestRetentionTaskIdentityIncludesUser(t *testing.T) {
 	path := `C:\Users\Sample\Office\audit.enc`
 	first := scheduledTaskName("S-1-5-21-1-2-3-1001", path)
 	second := scheduledTaskName("S-1-5-21-1-2-3-1002", path)
 	if first == second {
 		t.Fatal("different Windows users share a retention task identity")
-	}
-	marker := `C:\Users\Sample\AppData\Chaukas\retention\job.scheduled`
-	script := cancelTaskPowerShell(first, marker)
-	if !strings.Contains(script, "$taskPath='\\'+$n; $exists=$true; try { $null=$root.GetTask($taskPath)") || !strings.Contains(script, "$root.DeleteTask($n,0)") || !strings.Contains(script, "Task Scheduler retained the cleanup task after cancellation") || !strings.Contains(script, "[IO.File]::Exists($m)") {
-		t.Fatal("cancellation does not check/delete the exact task independently of its marker")
-	}
-	if strings.Contains(script, "if ([IO.File]::Exists($m)) { $svc") {
-		t.Fatal("missing marker can skip cancellation of an existing scheduled task")
 	}
 }
 
@@ -101,11 +93,6 @@ func TestRetentionPowerShellEmbedsBase64PathsAndExactRoot(t *testing.T) {
 	rootPath := `$root=$svc.GetFolder('\')`
 	if !strings.Contains(script, rootPath) || strings.Contains(script, `$svc.GetFolder('\\')`) {
 		t.Fatalf("Task Scheduler COM root path must be one literal backslash: %q", script)
-	}
-	cancel := cancelTaskPowerShell(taskName, marker)
-	encodedMarker := "'" + base64.StdEncoding.EncodeToString([]byte(marker)) + "'"
-	if strings.Contains(cancel, marker) || !strings.Contains(cancel, encodedMarker) || !strings.Contains(cancel, decodedTask) {
-		t.Fatal("cancel action did not decode its exact task name and marker path")
 	}
 }
 func TestWindowsCommandLineQuotesEmbeddedQuotesAndBackslashes(t *testing.T) {
