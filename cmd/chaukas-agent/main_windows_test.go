@@ -135,8 +135,9 @@ func launchAgentInPseudoConsole(executable, workingDirectory string) (*pseudoAge
 		return nil, nil, err
 	}
 	defer attributes.Delete()
-	consoleValue := uintptr(pseudoconsole)
-	if err := attributes.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, unsafe.Pointer(&consoleValue), unsafe.Sizeof(consoleValue)); err != nil {
+	// The pseudoconsole process attribute takes the opaque HPCON handle value itself.
+	consoleValue := *(*unsafe.Pointer)(unsafe.Pointer(&pseudoconsole))
+	if err := attributes.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, consoleValue, unsafe.Sizeof(pseudoconsole)); err != nil {
 		windows.ClosePseudoConsole(pseudoconsole)
 		_ = windows.CloseHandle(inputWrite)
 		_ = windows.CloseHandle(outputRead)

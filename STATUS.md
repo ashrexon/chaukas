@@ -52,7 +52,7 @@ Updated: 2026-12-29
 - Added attacker-review regression tests for spoofed system-root selection, missed deadlines, markerless cancellation, bidi hostname controls, and exact Task Scheduler root-path quoting.
 - Added a native Windows process test that runs the built agent in a pseudo-terminal, proves the invite stays hidden, verifies a single upload, checks no listener under the agent PID, waits for process exit, and confirms its working directory stays empty.
 - Added Windows native CI for the hub, agent process, full audit, Task Scheduler, administrator execution, and a temporary normal user.
-- The first Windows CI run passed the Windows agent package tests but caught Task Scheduler rejecting UTF-8 XML, the hub offering a link-local address, and POSIX mode assertions running on Windows. Those issues were corrected; the pseudo-terminal process test still needs native follow-up. First CI run: https://github.com/ashrexon/chaukas/actions/runs/52449953262 . Passing CI link and tested source commit: pending.
+- The first Windows CI run passed the Windows agent package tests but caught Task Scheduler rejecting UTF-8 XML, the hub offering a link-local address, and POSIX mode assertions running on Windows. The second run verified those fixes and then caught a ConPTY handle-attachment issue, a runner firewall block in the selected-interface E2E, and full-path handling in Task Scheduler COM. These are fixed in the next source push; native confirmation is pending. Runs: https://github.com/ashrexon/chaukas/actions/runs/52449953262 and https://github.com/ashrexon/chaukas/actions/runs/52451402746 . Passing CI link and tested source commit: pending.
 
 ### M2 threat evidence table
 
@@ -95,7 +95,7 @@ Updated: 2026-12-29
 - `GOOS=windows GOARCH=amd64 go build ./...`: passed.
 - Windows-only test binaries for `internal/windowsagent`, `internal/retention`, `internal/hubui`, and `cmd/chaukas-agent` cross-compiled successfully. They have not yet run on native Windows; CI is required before M3 is complete.
 - Workflow YAML parsed locally and the required Windows end-to-end setting is enabled.
-- First pushed Windows Actions run: Linux passed; Windows exposed the issues listed above. Their fixes and the IoT lifecycle regression are in the next source commit; passing CI link and tested hash remain pending.
+- The first two Windows Actions runs both passed Linux. The second Windows run passed the Windows agent package tests and the scheduler XML parser, and confirmed the link-local picker regression test; it failed the process, selected-interface upload, and scheduler runtime tests described above. Fixes are included in the next source push. Passing CI link and tested hash remain pending.
 
 ## Milestone 2
 

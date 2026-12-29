@@ -3,6 +3,7 @@
 package retention
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ashrexon/chaukas/internal/audit"
 )
@@ -35,8 +37,9 @@ func TestWindowsThirtyDayTaskDeletesWhenTriggered(t *testing.T) {
 	query.Dir = filepath.Dir(schtasks)
 	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
 	data, err := query.CombinedOutput()
-	if err != nil || !strings.Contains(string(data), "StartWhenAvailable>true") || !strings.Contains(string(data), "Interval>P1D") || !strings.Contains(string(data), deadline.Format(time.RFC3339)) {
-		t.Fatalf("registered task did not preserve its 30-day deadline, indefinite missed-run schedule, and missed-run setting: %v", err)
+	text := decodeTaskXML(data)
+	if err != nil || !strings.Contains(text, "StartWhenAvailable>true") || !strings.Contains(text, "Interval>P1D") || !strings.Contains(text, deadline.Format(time.RFC3339)) {
+		t.Fatalf("registered task did not preserve its 30-day deadline, indefinite missed-run schedule, and missed-run setting: %v (decoded XML: %q)", err, text)
 	}
 	trigger := exec.Command(schtasks, "/Run", "/TN", name)
 	trigger.Dir = filepath.Dir(schtasks)
@@ -45,7 +48,7 @@ func TestWindowsThirtyDayTaskDeletesWhenTriggered(t *testing.T) {
 		t.Fatalf("run the registered one-shot cleanup task: %v (%s)", err, strings.TrimSpace(string(output)))
 	}
 	waitForWindowsDelete(t, path)
-	assertTaskAbsent(t, name, schtasks)
+	waitForTaskGone(t, name, schtasks)
 	assertNoWindowsRetentionMarker(t, path)
 }
 
@@ -60,23 +63,45 @@ func TestWindowsMissedDeadlineDeletesWhenSchedulerResumes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = manager.Cancel(path) })
 	name := windowsTaskNameForTest(t, path)
-	waitForWindowsDelete(t, path)
 	_, _, _, schtasks, err := systemTools()
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertTaskAbsent(t, name, schtasks)
+	resume := exec.Command(schtasks, "/Run", "/TN", name)
+	resume.Dir = filepath.Dir(schtasks)
+	resume.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+	if output, err := resume.CombinedOutput(); err != nil {
+		t.Fatalf("simulate Task Scheduler resuming after its missed deadline: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+	waitForWindowsDelete(t, path)
+	waitForTaskGone(t, name, schtasks)
 	assertNoWindowsRetentionMarker(t, path)
 }
 
-func assertTaskAbsent(t *testing.T, name, schtasks string) {
-	t.Helper()
-	query := exec.Command(schtasks, "/Query", "/TN", name)
-	query.Dir = filepath.Dir(schtasks)
-	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
-	if output, err := query.CombinedOutput(); err == nil {
-		t.Fatalf("one-shot cleanup task remained after deleting its file: %s", strings.TrimSpace(string(output)))
+func decodeTaskXML(data []byte) string {
+	if len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe && len(data)%2 == 0 {
+		units := make([]uint16, (len(data)-2)/2)
+		for index := range units {
+			units[index] = binary.LittleEndian.Uint16(data[2+index*2:])
+		}
+		return string(utf16.Decode(units))
 	}
+	return string(data)
+}
+
+func waitForTaskGone(t *testing.T, name, schtasks string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		query := exec.Command(schtasks, "/Query", "/TN", name)
+		query.Dir = filepath.Dir(schtasks)
+		query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+		if _, err := query.CombinedOutput(); err != nil {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("one-shot cleanup task %q remained after deleting its file", name)
 }
 
 func assertNoWindowsRetentionMarker(t *testing.T, dataPath string) {

@@ -5,9 +5,11 @@ package hubui
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,9 +19,16 @@ import (
 	"github.com/ashrexon/chaukas/internal/agentclient"
 	"github.com/ashrexon/chaukas/internal/audit"
 	"github.com/ashrexon/chaukas/internal/windowsagent"
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsFullAuditThroughPermissionGatedHub(t *testing.T) {
+	if !windowsagent.IsElevated() {
+		if os.Getenv("CHAUKAS_REQUIRE_WINDOWS_E2E") == "1" {
+			t.Fatal("the required selected-interface Windows audit needs the administrator CI step")
+		}
+		t.Skip("the selected-interface Windows audit is exercised in the administrator CI step")
+	}
 	available := interfaces()
 	if len(available) == 0 {
 		if os.Getenv("CHAUKAS_REQUIRE_WINDOWS_E2E") == "1" {
@@ -71,6 +80,7 @@ func TestWindowsFullAuditThroughPermissionGatedHub(t *testing.T) {
 	if listener == nil {
 		t.Fatal("owner-approved hub did not open its selected-interface listener")
 	}
+	allowLocalHubTraffic(t, listener.Address)
 	invite, err := listener.NewInvite()
 	if err != nil {
 		t.Fatal(err)
@@ -95,4 +105,29 @@ func TestWindowsFullAuditThroughPermissionGatedHub(t *testing.T) {
 	if len(results) != 1 || results[0].Confirmed || results[0].Result.OS[:7] != "Windows" {
 		t.Fatalf("hub did not retain exactly one pending Windows result for owner review (count=%d)", len(results))
 	}
+}
+
+func allowLocalHubTraffic(t *testing.T, address string) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "Chaukas-Windows-E2E-" + port
+	netsh := filepath.Join(systemDir, "netsh.exe")
+	args := []string{"advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow", "protocol=TCP", "localip=" + host, "localport=" + port, "remoteip=" + host, "program=" + executable, "profile=any"}
+	if output, err := exec.Command(netsh, args...).CombinedOutput(); err != nil {
+		t.Fatalf("could not add temporary local Windows CI firewall rule: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+	t.Cleanup(func() {
+		_ = exec.Command(netsh, "advfirewall", "firewall", "delete", "rule", "name="+name).Run()
+	})
 }
