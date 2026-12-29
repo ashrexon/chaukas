@@ -94,11 +94,11 @@ func (taskManager) Cancel(dataPath string) error {
 	}
 	jobDir := filepath.Join(configDir, "Chaukas", "retention")
 	markerFile := filepath.Join(jobDir, name+".scheduled")
-	windowsDir, systemDir, powershell, schtasks, err := systemTools()
+	windowsDir, systemDir, powershell, _, err := systemTools()
 	if err != nil {
 		return err
 	}
-	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile, schtasks)))
+	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile)))
 	command.Dir = systemDir
 	command.Env = safeSystemEnvironment(windowsDir, systemDir)
 	output, err := command.CombinedOutput()
