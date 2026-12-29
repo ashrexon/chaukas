@@ -150,24 +150,24 @@ func (taskManager) CancelAll() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cancelAllTasksScript(current.Uid))
+	command := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", cancelAllTasksScript(current.Uid))
 	command.Dir = systemDir
 	command.Env = safeSystemEnvironment(windowsDir, systemDir)
 	output, err := command.CombinedOutput()
 	if ctx.Err() != nil {
-		return errors.New("timed out while removing current-user Chaukas expiry tasks")
+		return fmt.Errorf("timed out while removing current-user Chaukas expiry tasks (%s)", strings.TrimSpace(string(output)))
 	}
 	if err != nil {
 		return fmt.Errorf("could not verify current-user Chaukas expiry-task cleanup: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
-	if strings.TrimSpace(string(output)) != "CHAUKAS_TASK_CLEANUP_OK" {
+	if !strings.HasSuffix(strings.TrimSpace(string(output)), "CHAUKAS_TASK_CLEANUP_OK") {
 		return fmt.Errorf("current-user Chaukas expiry-task cleanup returned unexpected output: %s", strings.TrimSpace(string(output)))
 	}
 	return nil
 }
 
 func cancelAllTasksScript(userID string) string {
-	return "$ErrorActionPreference='Stop'; $sid=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(userID) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $root=$svc.GetFolder('\\'); function Get-ChaukasTasks { foreach($task in $root.GetTasks(1)) { if($task.Name -cmatch '^ChaukasExpire_[0-9a-f]{32}$') { $xml=[xml]$task.Xml; $owners=@($xml.Task.Principals.Principal | ForEach-Object { [string]$_.UserId }); if($owners.Count -ne 1 -or [string]::IsNullOrWhiteSpace($owners[0])) { throw 'Could not verify task owner.' }; if($owners[0] -ceq $sid) { $task } } } }; $chaukasTasks=@(Get-ChaukasTasks); foreach($task in $chaukasTasks) { $root.DeleteTask($task.Name,0) }; $remaining=@(Get-ChaukasTasks); if($remaining.Count -ne 0) { throw 'Current-user Chaukas tasks remain after cleanup.' }; [Console]::Out.Write('CHAUKAS_TASK_CLEANUP_OK')"
+	return "$ErrorActionPreference='Stop'; $sid=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(userID) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $root=$svc.GetFolder('\\'); [Console]::Out.Write('CHAUKAS_CONNECTED;'); [Console]::Out.Flush(); function Get-ChaukasTasks { foreach($task in $root.GetTasks(1)) { if($task.Name -cmatch '^ChaukasExpire_[0-9a-f]{32}$') { $xml=[xml]$task.Xml; $owners=@($xml.Task.Principals.Principal | ForEach-Object { [string]$_.UserId }); if($owners.Count -ne 1 -or [string]::IsNullOrWhiteSpace($owners[0])) { throw 'Could not verify task owner.' }; if($owners[0] -ceq $sid) { $task } } } }; $chaukasTasks=@(Get-ChaukasTasks); [Console]::Out.Write('CHAUKAS_ENUMERATED;'); [Console]::Out.Flush(); foreach($task in $chaukasTasks) { $root.DeleteTask($task.Name,0) }; [Console]::Out.Write('CHAUKAS_DELETED;'); [Console]::Out.Flush(); $remaining=@(Get-ChaukasTasks); if($remaining.Count -ne 0) { throw 'Current-user Chaukas tasks remain after cleanup.' }; [Console]::Out.Write('CHAUKAS_TASK_CLEANUP_OK')"
 }
 
 func taskNotFound(output []byte) bool {
