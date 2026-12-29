@@ -150,12 +150,7 @@ func TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	query := exec.Command(schtasks, "/Query", "/TN", name)
-	query.Dir = filepath.Dir(schtasks)
-	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
-	if output, err := query.CombinedOutput(); err == nil {
-		t.Fatalf("scheduled task remained after cancellation with missing marker: %s", output)
-	}
+	waitForTaskGone(t, name, schtasks)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("cancellation deleted the result file: %v", err)
 	}
