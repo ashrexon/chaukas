@@ -79,7 +79,8 @@ func TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker(t *t
 func TestRetentionPowerShellEmbedsBase64PathsAndExactRoot(t *testing.T) {
 	path := `C:\Users\Sample\Office '%COMSPEC%; Start-Process calc\audit.enc`
 	marker := `C:\Users\Sample\AppData\retention\job.scheduled`
-	script := expiryPowerShell(path, "ChaukasExpire_safe", marker, `C:\Windows\System32\schtasks.exe`)
+	taskName := "ChaukasExpire_safe"
+	script := expiryPowerShell(path, taskName, marker, `C:\Windows\System32\schtasks.exe`)
 	for _, value := range []string{path, marker} {
 		encoded := "'" + base64.StdEncoding.EncodeToString([]byte(value)) + "'"
 		if strings.Contains(script, value) || !strings.Contains(script, encoded) {
@@ -89,6 +90,11 @@ func TestRetentionPowerShellEmbedsBase64PathsAndExactRoot(t *testing.T) {
 	if strings.Contains(script, "%") {
 		t.Fatal("task action can expand an environment variable from an exact path")
 	}
+	encodedTask := "'" + base64.StdEncoding.EncodeToString([]byte(taskName)) + "'"
+	decodedTask := "$n=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + encodedTask + "))"
+	if !strings.Contains(script, decodedTask) || strings.Contains(script, taskName) {
+		t.Fatal("expiry action did not decode the exact task name before Task Scheduler calls")
+	}
 	if strings.Contains(script, "Unregister-ScheduledTask") || strings.Contains(script, "Remove-Item") || !strings.Contains(script, "System.Diagnostics.ProcessStartInfo") {
 		t.Fatal("expiry depends on PowerShell module/cmdlet path resolution")
 	}
@@ -96,10 +102,10 @@ func TestRetentionPowerShellEmbedsBase64PathsAndExactRoot(t *testing.T) {
 	if !strings.Contains(script, rootPath) || strings.Contains(script, `$svc.GetFolder('\\')`) {
 		t.Fatalf("Task Scheduler COM root path must be one literal backslash: %q", script)
 	}
-	cancel := cancelTaskPowerShell("ChaukasExpire_safe", marker, `C:\Windows\System32\schtasks.exe`)
+	cancel := cancelTaskPowerShell(taskName, marker, `C:\Windows\System32\schtasks.exe`)
 	encodedMarker := "'" + base64.StdEncoding.EncodeToString([]byte(marker)) + "'"
-	if strings.Contains(cancel, marker) || !strings.Contains(cancel, encodedMarker) {
-		t.Fatal("cancel action did not embed the marker path as a base64 literal")
+	if strings.Contains(cancel, marker) || !strings.Contains(cancel, encodedMarker) || !strings.Contains(cancel, decodedTask) {
+		t.Fatal("cancel action did not decode its exact task name and marker path")
 	}
 }
 func TestWindowsCommandLineQuotesEmbeddedQuotesAndBackslashes(t *testing.T) {
