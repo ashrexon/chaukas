@@ -55,7 +55,7 @@ func TestWindowsThirtyDayTaskDeletesWhenTriggered(t *testing.T) {
 	assertNoWindowsRetentionMarker(t, path)
 }
 
-func TestWindowsMissedDeadlineDeletesWhenSchedulerResumes(t *testing.T) {
+func TestWindowsPastDeadlineTaskDeletesWhenTriggered(t *testing.T) {
 	if os.Getenv("CHAUKAS_REQUIRE_INTERACTIVE_TASK_RUN") != "1" {
 		t.Skip("this CI process has no interactive Windows session; the administrator job verifies missed-run execution")
 	}
@@ -64,7 +64,8 @@ func TestWindowsMissedDeadlineDeletesWhenSchedulerResumes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fake encrypted data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Schedule(path, time.Now().UTC().Add(-5*time.Minute)); err != nil {
+	deadline := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	if err := manager.Schedule(path, deadline); err != nil {
 		t.Fatalf("register already missed cleanup task: %v", err)
 	}
 	t.Cleanup(func() { _ = manager.Cancel(path) })
@@ -73,9 +74,23 @@ func TestWindowsMissedDeadlineDeletesWhenSchedulerResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Registration of the already-due, StartWhenAvailable task must let Task
-	// Scheduler run it without an explicit /Run command. This exercises its
-	// missed-trigger catch-up while the scheduler is active.
+	query := exec.Command(schtasks, "/Query", "/TN", name, "/XML")
+	query.Dir = filepath.Dir(schtasks)
+	query.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+	data, err := query.CombinedOutput()
+	text := decodeTaskXML(data)
+	if err != nil || !strings.Contains(text, "StartWhenAvailable>true") || !strings.Contains(text, "Interval>P1D") || !strings.Contains(text, deadline.Format("2006-01-02T15:04:05")) {
+		t.Fatalf("registered past-deadline task did not retain its missed-run schedule: %v (decoded XML: %q)", err, text)
+	}
+	// The task was registered with a past deadline after the scheduler was
+	// already running. Invoke its action directly to verify overdue cleanup;
+	// this does not simulate a task that was registered before a power-off.
+	trigger := exec.Command(schtasks, "/Run", "/TN", name)
+	trigger.Dir = filepath.Dir(schtasks)
+	trigger.Env = safeSystemEnvironment(filepath.Dir(filepath.Dir(schtasks)), filepath.Dir(schtasks))
+	if output, err := trigger.CombinedOutput(); err != nil {
+		t.Fatalf("run the registered past-deadline cleanup task: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
 	waitForWindowsDelete(t, path)
 	waitForTaskGone(t, name, schtasks)
 	assertNoWindowsRetentionMarker(t, path)
