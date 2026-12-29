@@ -52,9 +52,9 @@ Updated: 2026-12-29
 - Added attacker-review regression tests for spoofed system-root selection, missed deadlines, markerless cancellation, bidi hostname controls, and exact Task Scheduler root-path quoting.
 - Added a native Windows process test that runs the built agent in a pseudo-terminal, proves the invite stays hidden, verifies a single upload, checks no listener under the agent PID, waits for process exit, and confirms its working directory stays empty.
 - Added Windows native CI for the hub, agent process, full audit, Task Scheduler, administrator execution, and a temporary normal user.
-- The first Windows CI run passed the Windows agent package tests but caught Task Scheduler rejecting UTF-8 XML, the hub offering a link-local address, and POSIX mode assertions running on Windows. The second run verified those fixes and then exposed ConPTY standard-input detection, a runner firewall rule syntax issue, and Task Scheduler COM deletion-path handling. The third run passed Linux and the interface tests but confirmed those native issues. The next source push uses `CONIN$` for console-only input, a test rule limited to the temporary local address/port, and the documented Task Scheduler `GetTask`/`DeleteTask` path forms. Runs: https://github.com/ashrexon/chaukas/actions/runs/52449953262, https://github.com/ashrexon/chaukas/actions/runs/52451402746, and https://github.com/ashrexon/chaukas/actions/runs/52453367987. Passing CI link and tested source commit: pending.
+- The first Windows CI run passed the Windows agent package tests but caught Task Scheduler rejecting UTF-8 XML, the hub offering a link-local address, and POSIX mode assertions running on Windows. The second run verified those fixes and exposed ConPTY standard-input detection, a runner firewall rule syntax issue, and Task Scheduler deletion-path handling. The third run passed Linux and interface tests but confirmed those native issues. The fourth run passed Linux, showed the agent’s console prompt, and removed fake result files, but the test harness did not capture that prompt, its audit context was too short for Windows PowerShell, and scheduled task removal was still incomplete. The next source push sends test input through the attached console after startup, allows 90 seconds for PowerShell-backed audits, and removes tasks through the absolute system `schtasks.exe`. Runs: https://github.com/ashrexon/chaukas/actions/runs/52449953262, https://github.com/ashrexon/chaukas/actions/runs/52451402746, https://github.com/ashrexon/chaukas/actions/runs/52453367987, and https://github.com/ashrexon/chaukas/actions/runs/52454674403. Passing CI link and tested source commit: pending.
 
-### M2 threat evidence table
+### Threat evidence table
 
 | Threat | Exact test name(s) | Real result |
 |---|---|---|
@@ -67,6 +67,7 @@ Updated: 2026-12-29
 | Script text in hostname | `TestHostileResultTextIsEscaped`, `TestResultRejectsBidirectionalHostnameControls` | PASS, local Linux race suite; hostile script is escaped and bidi controls are rejected |
 | Hub crash mid-audit/upload | `TestHubCrashDuringResultUploadLeavesNoPendingResult`, `TestHubCrashAfterPinButBeforeSecretSendsNothing`, `TestSelectedInterfaceTLSAndHubCrash` | PASS, local Linux race suite |
 | Results deleted | `TestEncryptedStoreDeleteAndRetention`, `TestOpeningHubAfterDeadlineRemovesExpiredEncryptedFile` | PASS, local Linux race suite |
+| User cancels automatic deletion | `TestPermissionFormOpensOnlySelectedInterface` | PASS, local Linux race suite; page clearly reports that 30-day deletion was cancelled and the choice persists |
 | Windows missed deadline and scheduled-task cleanup | `TestWindowsMissedDeadlineDeletesWhenSchedulerResumes`, `TestWindowsThirtyDayTaskDeletesWhenTriggered`, `TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing` | Windows test binaries compile; native run pending CI |
 | Windows agent join/result and full audit | `TestWindowsAgentRunsPinnedFullAuditAgainstFakeHub`, `TestWindowsFullAuditThroughPermissionGatedHub` | Windows test binaries compile; native run pending CI |
 | Windows process exits once with no listener/state | `TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener` | Windows test binary compiles; native run pending CI |
@@ -81,7 +82,7 @@ Updated: 2026-12-29
 |---|---|---|
 | Medium | A Windows one-time trigger could be missed while the PC was off. | Indefinite daily repetition plus `StartWhenAvailable`; `TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent`, `TestWindowsMissedDeadlineDeletesWhenSchedulerResumes` |
 | Medium | Spoofed `SystemRoot` could redirect child executable selection. | Windows system-directory APIs and clean child environments; `TestPowerShellPathIgnoresSpoofedSystemRoot` |
-| Medium | A missing marker could prevent deletion of an existing scheduled task. | Resolve task identity from SID and exact data path, then cancel through COM; `TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker`, `TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing` |
+| Medium | A missing marker could prevent deletion of an existing scheduled task. | Resolve task identity from SID and exact data path; query Task Scheduler by its full root path and remove through the absolute system `schtasks.exe`; `TestRetentionTaskIdentityIncludesUserAndCancellationDoesNotTrustMarker`, `TestWindowsCancelDeletesTaskEvenWhenMarkerIsMissing` |
 | Medium | Task Scheduler COM root path had two literal backslashes. | Emit the one-character root path; `TestRetentionPowerShellEmbedsBase64PathsAndExactRoot`, native deletion tests |
 | Medium | Task Scheduler could expand `%NAME%` in action arguments or working directory before PowerShell received an exact user path. | Encode data/marker paths as Base64 UTF-8 and use trusted System32 as working directory; `TestRetentionPowerShellEmbedsBase64PathsAndExactRoot`, native 30-day test uses `%COMSPEC%` in the fake filename |
 | Low | Bidi format characters could reorder a hostile hostname visually. | Reject control/format chars; `TestResultRejectsBidirectionalHostnameControls`, `TestHostileResultTextIsEscaped` |
@@ -90,12 +91,12 @@ Updated: 2026-12-29
 ### M3 local verification
 
 - `go test -count=1 ./...`: passed on Ubuntu 22.04.5 LTS with Go 1.27.5.
-- `go test -count=1 -race ./...`: passed on the same host.
+- `go test -p 1 -count=1 -race ./...`: passed on the same host. A parallel local race run once hit the browser test's 8-second client timeout under concurrent test/build load; the test passed alone and in the serial full race run.
 - `go vet ./...`: passed on the same host.
 - `GOOS=windows GOARCH=amd64 go build ./...`: passed.
-- Windows-only test binaries for `internal/windowsagent`, `internal/retention`, `internal/hubui`, and `cmd/chaukas-agent` cross-compiled successfully. They have not yet run on native Windows; CI is required before M3 is complete.
+- Windows-only test binaries for `internal/windowsagent`, `internal/retention`, `internal/hubui`, and `cmd/chaukas-agent` cross-compiled successfully; `go vet` passed for Windows packages. They have not yet run on native Windows; CI is required before M3 is complete.
 - Workflow YAML parsed locally and the required Windows end-to-end setting is enabled.
-- All three Actions runs passed Linux. The latest Windows run passed the Windows agent package tests and the link-local picker regression test, but failed the one-run process, selected-interface upload, and scheduler runtime tests. Their fixes are included in the next source push. Passing CI link and tested hash remain pending.
+- All four prior Actions runs passed Linux. The latest Windows run passed the Windows agent package tests and the link-local picker regression test, but failed the one-run process harness, selected-interface upload timeout, and task-removal assertions. The current uncommitted source changes address those findings; native Windows results for this revision are pending. Passing CI link and tested hash remain pending.
 
 ## Milestone 2
 

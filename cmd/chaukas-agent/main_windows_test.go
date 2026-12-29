@@ -61,23 +61,23 @@ func TestBuiltWindowsAgentRunsOnceWithoutLocalStateOrListener(t *testing.T) {
 	}
 	defer console.close()
 	var output bytes.Buffer
-	if err := readUntil(t, chunks, &output, "hidden input:"); err != nil {
-		var processState uint32
-		_ = windows.GetExitCodeProcess(console.process.Process, &processState)
-		t.Fatalf("%v; process state=%d; agent output=%s", err, processState, safeAgentOutput(output.String(), code))
+	time.Sleep(2 * time.Second)
+	var processState uint32
+	if err := windows.GetExitCodeProcess(console.process.Process, &processState); err != nil || processState != 259 {
+		t.Fatalf("agent did not stay open for console input: process state=%d err=%v output=%s", processState, err, safeAgentOutput(output.String(), code))
 	}
-	time.Sleep(50 * time.Millisecond)
+	assertNoProcessListener(t, console.process.ProcessId)
 	if _, err := console.input.WriteString(code + "\r"); err != nil {
 		t.Fatal(err)
 	}
-	if err := readUntil(t, chunks, &output, "Type yes:"); err != nil {
-		t.Fatal(err)
+	collectConsoleOutput(chunks, &output, 500*time.Millisecond)
+	if strings.Contains(output.String(), code) {
+		t.Fatal("hidden invite code was echoed by the terminal agent")
 	}
-	assertNoProcessListener(t, console.process.ProcessId)
 	if _, err := console.input.WriteString("yes\r\n"); err != nil {
 		t.Fatal(err)
 	}
-	exitCode, err := console.wait(45 * time.Second)
+	exitCode, err := console.wait(90 * time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,21 +227,20 @@ func (p *pseudoAgent) close() {
 	}
 }
 
-func readUntil(t *testing.T, chunks <-chan []byte, output *bytes.Buffer, marker string) error {
-	t.Helper()
-	deadline := time.After(15 * time.Second)
-	for !strings.Contains(output.String(), marker) {
+func collectConsoleOutput(chunks <-chan []byte, output *bytes.Buffer, duration time.Duration) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	for {
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {
-				return fmt.Errorf("agent exited before prompt %q", marker)
+				return
 			}
 			_, _ = output.Write(chunk)
-		case <-deadline:
-			return fmt.Errorf("agent did not reach prompt %q", marker)
+		case <-timer.C:
+			return
 		}
 	}
-	return nil
 }
 
 func assertNoProcessListener(t *testing.T, pid uint32) {

@@ -48,7 +48,7 @@ func (taskManager) Schedule(dataPath string, deadline time.Time) error {
 	taskFile := filepath.Join(jobDir, name+".xml")
 	markerFile := filepath.Join(jobDir, name+".scheduled")
 	command := powershell
-	arguments := "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command " + windowsQuoteArg(expiryPowerShell(absolute, name, markerFile))
+	arguments := "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command " + windowsQuoteArg(expiryPowerShell(absolute, name, markerFile, schtasks))
 	data, err := scheduledTaskXML(current.Uid, command, arguments, systemDir, deadline)
 	if err != nil {
 		return err
@@ -94,11 +94,11 @@ func (taskManager) Cancel(dataPath string) error {
 	}
 	jobDir := filepath.Join(configDir, "Chaukas", "retention")
 	markerFile := filepath.Join(jobDir, name+".scheduled")
-	windowsDir, systemDir, powershell, _, err := systemTools()
+	windowsDir, systemDir, powershell, schtasks, err := systemTools()
 	if err != nil {
 		return err
 	}
-	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile)))
+	command := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsQuoteArg(cancelTaskPowerShell(name, markerFile, schtasks)))
 	command.Dir = systemDir
 	command.Env = safeSystemEnvironment(windowsDir, systemDir)
 	output, err := command.CombinedOutput()

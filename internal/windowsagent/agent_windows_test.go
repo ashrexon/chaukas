@@ -67,7 +67,7 @@ func TestWindowsAgentRunsPinnedFullAuditAgainstFakeHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed := audit.ParsedInvite{Endpoint: server.URL, Fingerprint: hex.EncodeToString(sum[:]), Secret: secret}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := agentclient.VerifyHub(ctx, parsed); err != nil {
 		t.Fatalf("hub pin check failed: %v", err)

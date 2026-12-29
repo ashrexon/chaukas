@@ -89,7 +89,7 @@ func TestWindowsFullAuditThroughPermissionGatedHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := agentclient.VerifyHub(ctx, parsed); err != nil {
 		t.Fatalf("Windows agent rejected the hub pin: %v", err)
