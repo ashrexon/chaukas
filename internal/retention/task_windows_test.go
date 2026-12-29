@@ -211,12 +211,47 @@ func TestWindowsCancelAllTasksRemovesOnlyExactCurrentUserTasks(t *testing.T) {
 	}
 }
 
-func TestCancelAllPowerShellScopesTasksToVerifiedUserSID(t *testing.T) {
-	sid := "S-1-5-21-1-2-3-1001"
-	script := cancelAllTasksScript(sid)
-	if !strings.Contains(script, psEncodedLiteral(sid)) || strings.Contains(script, sid) || !strings.Contains(script, `^ChaukasExpire_[0-9a-f]{32}$`) || !strings.Contains(script, "$owners[0] -ceq $sid") || !strings.Contains(script, "Could not verify task owner") {
-		t.Fatalf("bulk task cleanup did not fail closed on a strict current-user identity: %s", script)
+func TestWindowsTaskListingUsesExactNamesAcrossLocalesAndEncodings(t *testing.T) {
+	first := "ChaukasExpire_0123456789abcdef0123456789abcdef"
+	second := "ChaukasExpire_fedcba9876543210fedcba9876543210"
+	output := "\"Nom de tâche\",\"Prochaine exécution\",\"État\"\r\n" +
+		"\"\\" + first + "\",\"N/A\",\"Prêt\"\r\n" +
+		"\"\\Microsoft\\Windows\\Example\",\"N/A\",\"Prêt\"\r\n" +
+		"\"\\" + second + "\",\"N/A\",\"Prêt\"\r\n" +
+		"\"\\ChaukasExpire_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaZ\",\"N/A\",\"Prêt\"\r\n"
+	want := []string{first, second}
+	for _, encoded := range [][]byte{[]byte(output), encodeTaskTextUTF16LE(output)} {
+		got, err := parseWindowsTaskNames(encoded)
+		if err != nil || len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Fatalf("Task Scheduler CSV names=%v, err=%v; want %v", got, err, want)
+		}
 	}
+}
+
+func TestWindowsTaskOwnerParsingRequiresOneNonEmptyPrincipal(t *testing.T) {
+	sid := "S-1-5-21-1-2-3-1001"
+	data := []byte(`<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="CurrentUser"><UserId>` + sid + `</UserId></Principal></Principals></Task>`)
+	if got, err := scheduledTaskOwner(data); err != nil || got != sid {
+		t.Fatalf("task owner=%q err=%v, want %q", got, err, sid)
+	}
+	for _, malformed := range []string{
+		`<Task><Principals></Principals></Task>`,
+		`<Task><Principals><Principal><UserId>` + sid + `</UserId></Principal><Principal><UserId>` + sid + `</UserId></Principal></Principals></Task>`,
+	} {
+		if _, err := scheduledTaskOwner([]byte(malformed)); err == nil {
+			t.Fatalf("ambiguous task owner was accepted: %s", malformed)
+		}
+	}
+}
+
+func encodeTaskTextUTF16LE(value string) []byte {
+	units := utf16.Encode([]rune(value))
+	output := make([]byte, 2+len(units)*2)
+	output[0], output[1] = 0xff, 0xfe
+	for index, unit := range units {
+		binary.LittleEndian.PutUint16(output[2+index*2:], unit)
+	}
+	return output
 }
 
 func TestWindowsTaskNotFoundRecognition(t *testing.T) {

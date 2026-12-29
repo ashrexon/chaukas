@@ -3,15 +3,21 @@
 package retention
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/csv"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ashrexon/chaukas/internal/securestore"
 	"golang.org/x/sys/windows"
@@ -144,30 +150,149 @@ func (taskManager) CancelAll() error {
 	if err != nil || current.Uid == "" {
 		return errors.New("could not identify the current Windows user for retention cleanup")
 	}
-	windowsDir, systemDir, powershell, _, err := systemTools()
+	windowsDir, systemDir, _, schtasks, err := systemTools()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", cancelAllTasksScript(current.Uid))
-	command.Dir = systemDir
-	command.Env = safeSystemEnvironment(windowsDir, systemDir)
-	output, err := command.CombinedOutput()
-	if ctx.Err() != nil {
-		return fmt.Errorf("timed out while removing current-user Chaukas expiry tasks (%s)", strings.TrimSpace(string(output)))
-	}
+	names, err := queryWindowsTaskNames(ctx, schtasks, windowsDir, systemDir)
 	if err != nil {
-		return fmt.Errorf("could not verify current-user Chaukas expiry-task cleanup: %w (%s)", err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("could not list Windows cleanup tasks: %w", err)
 	}
-	if !strings.HasSuffix(strings.TrimSpace(string(output)), "CHAUKAS_TASK_CLEANUP_OK") {
-		return fmt.Errorf("current-user Chaukas expiry-task cleanup returned unexpected output: %s", strings.TrimSpace(string(output)))
+	deleted := make([]string, 0, len(names))
+	for _, name := range names {
+		if !validWindowsExpiryTaskName(name) {
+			continue
+		}
+		query := exec.CommandContext(ctx, schtasks, "/Query", "/TN", name, "/XML")
+		query.Dir = systemDir
+		query.Env = safeSystemEnvironment(windowsDir, systemDir)
+		data, err := query.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("could not inspect ownership of a Chaukas expiry task: %w", err)
+		}
+		owner, err := scheduledTaskOwner(data)
+		if err != nil {
+			return fmt.Errorf("could not verify ownership of a Chaukas expiry task: %w", err)
+		}
+		if owner != current.Uid {
+			continue
+		}
+		remove := exec.CommandContext(ctx, schtasks, "/Delete", "/TN", name, "/F")
+		remove.Dir = systemDir
+		remove.Env = safeSystemEnvironment(windowsDir, systemDir)
+		if output, err := remove.CombinedOutput(); err != nil {
+			return fmt.Errorf("could not remove a current-user Chaukas expiry task: %w (%s)", err, strings.TrimSpace(decodeSchedulerOutput(output)))
+		}
+		deleted = append(deleted, name)
+	}
+	remaining, err := queryWindowsTaskNames(ctx, schtasks, windowsDir, systemDir)
+	if err != nil {
+		return fmt.Errorf("could not verify current-user Chaukas expiry-task cleanup: %w", err)
+	}
+	for _, name := range deleted {
+		if containsTaskName(remaining, name) {
+			return errors.New("current-user Chaukas expiry tasks remain after cleanup")
+		}
+	}
+	if ctx.Err() != nil {
+		return errors.New("timed out while removing current-user Chaukas expiry tasks")
 	}
 	return nil
 }
 
-func cancelAllTasksScript(userID string) string {
-	return "$ErrorActionPreference='Stop'; $sid=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psEncodedLiteral(userID) + ")); $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $root=$svc.GetFolder('\\'); [Console]::Out.Write('CHAUKAS_CONNECTED;'); [Console]::Out.Flush(); function Get-ChaukasTasks { foreach($task in $root.GetTasks(1)) { if($task.Name -cmatch '^ChaukasExpire_[0-9a-f]{32}$') { $xml=[xml]$task.Xml; $owners=@($xml.Task.Principals.Principal | ForEach-Object { [string]$_.UserId }); if($owners.Count -ne 1 -or [string]::IsNullOrWhiteSpace($owners[0])) { throw 'Could not verify task owner.' }; if($owners[0] -ceq $sid) { $task } } } }; $chaukasTasks=@(Get-ChaukasTasks); [Console]::Out.Write('CHAUKAS_ENUMERATED;'); [Console]::Out.Flush(); foreach($task in $chaukasTasks) { $root.DeleteTask($task.Name,0) }; [Console]::Out.Write('CHAUKAS_DELETED;'); [Console]::Out.Flush(); $remaining=@(Get-ChaukasTasks); if($remaining.Count -ne 0) { throw 'Current-user Chaukas tasks remain after cleanup.' }; [Console]::Out.Write('CHAUKAS_TASK_CLEANUP_OK')"
+func queryWindowsTaskNames(ctx context.Context, schtasks, windowsDir, systemDir string) ([]string, error) {
+	query := exec.CommandContext(ctx, schtasks, "/Query", "/FO", "CSV")
+	query.Dir = systemDir
+	query.Env = safeSystemEnvironment(windowsDir, systemDir)
+	output, err := query.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("Task Scheduler query failed: %w (%s)", err, strings.TrimSpace(decodeSchedulerOutput(output)))
+	}
+	return parseWindowsTaskNames(output)
+}
+
+func parseWindowsTaskNames(output []byte) ([]string, error) {
+	records, err := csv.NewReader(strings.NewReader(decodeSchedulerOutput(output))).ReadAll()
+	if err != nil || len(records) == 0 {
+		return nil, errors.New("Task Scheduler returned an invalid task-name list")
+	}
+	seen := make(map[string]bool)
+	names := make([]string, 0)
+	for _, record := range records[1:] { // Column labels are localized; task name is always the first CSV field.
+		if len(record) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.TrimSpace(record[0]), `\`)
+		if validWindowsExpiryTaskName(name) && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func scheduledTaskOwner(data []byte) (string, error) {
+	text := decodeSchedulerOutput(data)
+	if declarationEnd := strings.Index(text, "?>"); declarationEnd >= 0 {
+		text = text[declarationEnd+2:]
+	}
+	var document struct {
+		Principals struct {
+			Principal []struct {
+				UserID string `xml:"UserId"`
+			} `xml:"Principal"`
+		} `xml:"Principals"`
+	}
+	if err := xml.Unmarshal([]byte(text), &document); err != nil {
+		return "", errors.New("Task Scheduler returned invalid task XML")
+	}
+	if len(document.Principals.Principal) != 1 || strings.TrimSpace(document.Principals.Principal[0].UserID) == "" {
+		return "", errors.New("Task Scheduler task owner was missing or ambiguous")
+	}
+	return strings.TrimSpace(document.Principals.Principal[0].UserID), nil
+}
+
+func decodeSchedulerOutput(data []byte) string {
+	if len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe && len(data)%2 == 0 {
+		units := make([]uint16, (len(data)-2)/2)
+		for index := range units {
+			units[index] = binary.LittleEndian.Uint16(data[2+index*2:])
+		}
+		return string(utf16.Decode(units))
+	}
+	if len(data) >= 2 && data[0] == 0xfe && data[1] == 0xff && len(data)%2 == 0 {
+		units := make([]uint16, (len(data)-2)/2)
+		for index := range units {
+			units[index] = binary.BigEndian.Uint16(data[2+index*2:])
+		}
+		return string(utf16.Decode(units))
+	}
+	return string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+}
+
+func containsTaskName(names []string, name string) bool {
+	for _, candidate := range names {
+		if strings.EqualFold(candidate, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func validWindowsExpiryTaskName(name string) bool {
+	const prefix = "ChaukasExpire_"
+	if len(name) != len(prefix)+32 || !strings.HasPrefix(name, prefix) {
+		return false
+	}
+	for _, char := range name[len(prefix):] {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func taskNotFound(output []byte) bool {
