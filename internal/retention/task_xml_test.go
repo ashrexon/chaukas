@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 )
 
-func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T) {
+func TestWindowsTaskDefinitionIsEscapedInteractiveAndPersistent(t *testing.T) {
 	dataPath := `C:\Users\Sample\Office & O'Brien\audit.enc`
 	markerPath := `C:\Users\Sample\AppData\Chaukas\retention\job.scheduled`
 	name := scheduledTaskName("S-1-5-21-1-2-3-1001", dataPath)
@@ -51,7 +51,7 @@ func TestWindowsTaskDefinitionIsEscapedLeastPrivilegeAndPersistent(t *testing.T)
 	if err := xml.Unmarshal([]byte(strings.Replace(text, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)), &task); err != nil {
 		t.Fatalf("scheduled task XML is invalid: %v\n%s", err, text)
 	}
-	if task.XMLName.Local != "Task" || task.Principal.UserID != "S-1-5-21-1-2-3-1001" || task.Principal.LogonType != "S4U" || task.Principal.RunLevel != "LeastPrivilege" || !task.StartWhenAvailable || task.RepeatEvery != "P1D" || task.RepeatDuration != "" {
+	if task.XMLName.Local != "Task" || task.Principal.UserID != "S-1-5-21-1-2-3-1001" || task.Principal.LogonType != "InteractiveToken" || task.Principal.RunLevel != "LeastPrivilege" || !task.StartWhenAvailable || task.RepeatEvery != "P1D" || task.RepeatDuration != "" {
 		t.Fatalf("scheduled task security/lifetime fields are wrong: %+v", task)
 	}
 	if task.Action.Command != command || task.Action.WorkingDirectory != workDir || !strings.Contains(task.Action.Arguments, psEncodedLiteral(dataPath)) || !strings.Contains(task.Action.Arguments, psEncodedLiteral(markerPath)) || !strings.Contains(task.Action.Arguments, psEncodedLiteral(schtasks)) || strings.Contains(task.Action.Arguments, dataPath) || !strings.Contains(task.Action.Arguments, "Schedule.Service") || !strings.Contains(text, deadline.Format(time.RFC3339)) {

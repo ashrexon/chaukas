@@ -81,7 +81,7 @@ func scheduledTaskXML(userID, command, arguments, workDir string, deadline time.
 	task.Triggers.Time.Repetition.StopAtDurationEnd = false
 	task.Principals.Principal.ID = "CurrentUser"
 	task.Principals.Principal.UserID = userID
-	task.Principals.Principal.LogonType = "S4U"
+	task.Principals.Principal.LogonType = "InteractiveToken"
 	task.Principals.Principal.RunLevel = "LeastPrivilege"
 	task.Settings.StartWhenAvailable = true
 	task.Settings.Enabled = true
