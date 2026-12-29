@@ -67,7 +67,8 @@ jobs:
           $securePassword = ConvertTo-SecureString $plainPassword -AsPlainText -Force
           $testRoot = Join-Path $env:RUNNER_TEMP 'chaukas-normal-user'
           $stdoutDir = Join-Path $testRoot 'logs'
-          New-Item -ItemType Directory -Force -Path $stdoutDir | Out-Null
+          $normalTemp = Join-Path $testRoot 'temp'
+          New-Item -ItemType Directory -Force -Path $stdoutDir, $normalTemp | Out-Null
           $createdUser = $false
           try {
             New-LocalUser -Name $username -Password $securePassword -PasswordNeverExpires -AccountNeverExpires | Out-Null
@@ -90,7 +91,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "Could not compile normal-user test executable for $($package.Name)." }
               $stdout = Join-Path $stdoutDir ($package.Name + '.out.txt')
               $stderr = Join-Path $stdoutDir ($package.Name + '.err.txt')
-              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              $process = Start-Process -FilePath $exe -ArgumentList '-test.v -test.count=1' -Credential $credential -LoadUserProfile -Environment @{ CHAUKAS_AGENT_EXE = $agentExe; TEMP = $normalTemp; TMP = $normalTemp } -WorkingDirectory $testRoot -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
               Get-Content $stdout
               Get-Content $stderr
               if ($process.ExitCode -ne 0) { throw "Normal-user Windows tests failed for $($package.Name) with exit code $($process.ExitCode)." }
